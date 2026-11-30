@@ -12,6 +12,8 @@
     setPkgBusy,
     eepApps,
     eepBusy,
+    eepTwins,
+    eepReady,
     toast
   } from "../stores";
   import { refreshInstalled, refreshPkgs, eepRun } from "../actions";
@@ -38,16 +40,25 @@
   // an eep app's state moves under us (install, update): read the live entry
   $: live = isEep ? $eepApps.find((a) => a.id === item.id) || item : item;
   $: eepVerb = isEep && $eepBusy[item.id];
-  $: prog = item && !isPkg && $progress[item.id];
+  // an app of eep's catalog found here installs and removes through eep
+  // (eep.rs), its progress under this page's id
+  $: twin = item && !isEep ? $eepTwins.get(item.id) : null;
+  $: prog = item && $progress[item.id];
   // busy state is SHARED (stores.busyPkgs / eepBusy) so we agree with the card behind us
   $: pkgBusy = isPkg ? $busyPkgs.has(item.pkg) : !!eepVerb;
   $: isInstalled = item
-    ? isPkg
-      ? item.installed || $trackedPkgs.some((d) => d.package === item.pkg)
-      : isEep
-        ? live.installed != null
-        : $installedIds.has(item.id)
+    ? (isPkg
+        ? item.installed || $trackedPkgs.some((d) => d.package === item.pkg)
+        : isEep
+          ? live.installed != null
+          : $installedIds.has(item.id)) || twin?.installed != null
     : false;
+  // where it will live: eep puts an app in /Applications (the same way the
+  // backend picks: the twin's source, or `eep add` for any other AppImage)
+  $: toApplications =
+    !!item &&
+    !isInstalled &&
+    (isEep || (twin && !twin.unavailable ? !!$eepReady[twin.source] : !isPkg && !!$eepReady.appimage));
   $: pct = prog && prog.total > 0 ? Math.min(100, Math.round((prog.downloaded / prog.total) * 100)) : null;
   $: if (item && item.id !== lastId) loadDetails(item);
 
@@ -146,6 +157,8 @@
         refreshPkgs();
         setPkgBusy(item.pkg, false);
       } else {
+        // eep's (in Applications): eep asks for the password
+        if (twin?.installed != null) toast(`Removing **${item.name}**. You may be asked for your password…`, "info");
         await api.removeAppimage(item.id);
         toast(`Removed **${item.name}**`, "success");
         refreshInstalled();
@@ -197,6 +210,7 @@
                   {#if release.assets?.[0]?.size}<span>{formatBytes(release.assets[0].size)}</span>{/if}
                 {/if}
               {/if}
+              {#if toApplications}<span>Installs to Applications</span>{/if}
             </div>
             <div class="detail__actions">
               {#if isInstalled}

@@ -22,8 +22,11 @@
   $: if ($wizardFile && $wizardFile !== lastPath) load($wizardFile);
   $: wizId = slugify(name);
   $: prog = $progress[wizId];
-  $: phaseLabel =
-    prog?.phase === "integrating"
+  // info.eep: the backend hands the file to `eep add` (eep.rs), which moves
+  // it into Applications and asks for the password itself
+  $: phaseLabel = info?.eep
+    ? "Moving it into Applications…"
+    : prog?.phase === "integrating"
       ? "Adding it to your app menu…"
       : "Copying it into place…";
   $: current = step === "info" ? 0 : step === "installing" ? 1 : 2;
@@ -103,7 +106,11 @@
           {:else}
             <Dialog.Title class="ewe-wizard__title">Install this AppImage?</Dialog.Title>
             <Dialog.Description class="ewe-wizard__desc">
-              Komble copies it to your AppImage folder, makes it executable and adds a menu entry with its icon. No password needed.
+              {#if info.eep}
+                It moves into Applications as an app of its own, with a menu entry and its icon. You may be asked for your password.
+              {:else}
+                Komble copies it to your AppImage folder, makes it executable and adds a menu entry with its icon. No password needed.
+              {/if}
             </Dialog.Description>
             <div class="ewe-file">
               <Icon name="fileBox" />
@@ -112,6 +119,8 @@
                 <span class="ewe-file__meta">{info.path.split("/").slice(0, -1).join("/")}{info.size ? ` · ${formatBytes(info.size)}` : ""}</span>
               </div>
             </div>
+            <!-- eep reads the name and version from the AppImage itself -->
+            {#if !info.eep}
             <div class="form-grid">
               <label class="ewe-field">
                 <span class="ewe-field__label">Name</span>
@@ -123,6 +132,7 @@
                 <span class="ewe-input ewe-input--lg"><input class="field-text" bind:value={version} placeholder="local" /></span>
               </label>
             </div>
+            {/if}
             {#if error}
               <div class="ewe-alert ewe-alert--danger" role="alert">
                 <Icon name="alert" />

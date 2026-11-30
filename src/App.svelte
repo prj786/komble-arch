@@ -17,6 +17,7 @@
     wizardFile,
     droppedPkg,
     installPicks,
+    eepReady,
     toast
   } from "./lib/stores";
   import { initSettings, saveSettings } from "./lib/persist";
@@ -94,6 +95,13 @@
         .eepUpdates(true)
         .then((r) => updatesInfo.update((u) => ({ ...u, eepCount: r.count || 0 })))
         .catch(() => {});
+      // where an app found elsewhere goes through eep (the app page says so)
+      api
+        .eepDoctor()
+        .then((r) => eepReady.set(r.sources || {}))
+        .catch(() => {});
+      // a package or an AppImage the backend installed or removed through eep
+      unlisteners.push(await listen("eep-changed", () => refreshEep()));
 
       unlisteners.push(
         await listen("install-progress", (e) => {

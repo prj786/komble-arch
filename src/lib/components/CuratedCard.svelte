@@ -15,6 +15,7 @@
     aurReview,
     busyPkgs,
     setPkgBusy,
+    eepTwins,
     toast
   } from "../stores";
   import { installFromItem, installPackage } from "../api";
@@ -27,13 +28,17 @@
   $: item = toItem(app);
   $: isPkg = app.source !== "appimage";
   $: isAur = app.source === "aur";
-  $: prog = !isPkg && $progress[item.id];
+  // the backend installs an app of eep's catalog through eep (eep.rs), its
+  // progress under this card's id
+  $: prog = $progress[item.id];
   // busy state is SHARED (stores.busyPkgs) so the detail modal agrees with us
   $: pkgBusy = isPkg && $busyPkgs.has(app.pkg);
-  // installed = pacman has it, however it got there (not only through Komble)
-  $: isInstalled = isPkg
-    ? $installedPkgNames.has(app.pkg) || $trackedPkgs.some((d) => d.package === app.pkg)
-    : $installedIds.has(item.id);
+  // installed = pacman has it, however it got there (not only through
+  // Komble), or eep has it in Applications
+  $: isInstalled =
+    (isPkg
+      ? $installedPkgNames.has(app.pkg) || $trackedPkgs.some((d) => d.package === app.pkg)
+      : $installedIds.has(item.id)) || $eepTwins.get(item.id)?.installed != null;
   // source tag: Repository is neutral, the AUR is warning (built from source),
   // AppImages are info — same tones as AppCard.
   $: source = isAur

@@ -19,6 +19,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::AsyncWriteExt;
 
 use crate::catalog;
+use crate::eep::{self, Wanted, Way};
 use crate::registry;
 use crate::util::{client, estr, now_secs, slug};
 
@@ -690,15 +691,63 @@ pub async fn install_inner(app: &AppHandle, req: InstallRequest) -> Result<Value
     Ok(entry)
 }
 
+/// Where eep is ready (eep.rs), an AppImage goes to /Applications: the eep
+/// app of the same id when eep's catalog offers it, else this download
+/// through `eep add`. Otherwise Komble's own integration, as before. The id
+/// is the card's own, as the UI matches it (stores.js `eepTwins`).
 #[tauri::command]
 pub async fn install_appimage(app: AppHandle, req: InstallRequest) -> Result<Value, String> {
-    install_inner(&app, req).await
+    let id = req.id.clone();
+    let wanted = Wanted::AppImage(&id);
+    match eep::Knows::for_install(&[wanted])
+        .await
+        .install_way(&wanted)
+    {
+        Way::Install(eep_id) => eep::install_for(&app, &[eep_id], &[id]).await,
+        Way::Add => add_download(&app, req, &id).await,
+        Way::Behind(n) => Err(eep::behind(n)),
+        Way::Komble => install_inner(&app, req).await,
+    }
+}
+
+/// Download into Komble's cache, then `eep add` (which takes the file).
+async fn add_download(app: &AppHandle, req: InstallRequest, id: &str) -> Result<Value, String> {
+    let _working = crate::util::Working::begin();
+    let dir = catalog::cache_dir(app)?.join("eep-add");
+    fs::create_dir_all(&dir).map_err(estr)?;
+    let version = req.version.unwrap_or_else(|| "latest".into());
+    let file_name = format!("{}-{}.AppImage", slug(&req.name), slug(&version));
+    let tmp = dir.join(format!(".{file_name}.partial"));
+    let file = dir.join(&file_name);
+    let got = match download_with_progress(app, id, &req.url, &tmp).await {
+        Ok(()) => fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755))
+            .and_then(|()| fs::rename(&tmp, &file))
+            .map_err(estr),
+        Err(e) => Err(e),
+    };
+    if let Err(e) = got {
+        let _ = fs::remove_file(&tmp);
+        emit_progress(app, id, "done", 0, 0);
+        return Err(e);
+    }
+    let r = eep::add_file(app, &file, id).await;
+    // eep took it, or failed: either way nothing is left in the cache
+    let _ = fs::remove_file(&file);
+    r
 }
 
 #[tauri::command]
 pub async fn remove_appimage(app: AppHandle, id: String) -> Result<(), String> {
-    let entry = registry::get_appimage(&app, &id)?
-        .ok_or_else(|| "Not found in the Komble registry.".to_string())?;
+    let Some(entry) = registry::get_appimage(&app, &id)? else {
+        // not one Komble installed: eep's, when eep installed it
+        return match eep::Knows::installed()
+            .await
+            .removal(&Wanted::AppImage(&id))
+        {
+            Some(eep_id) => eep::remove_for(&app, &eep_id, &id).await.map(|_| ()),
+            None => Err("Not found in the Komble registry.".into()),
+        };
+    };
     for key in ["path", "desktopFile", "iconFile"] {
         if let Some(p) = entry.get(key).and_then(|v| v.as_str()) {
             let _ = fs::remove_file(p);
@@ -915,7 +964,16 @@ pub async fn appimage_file_info(path: String) -> Result<Value, String> {
         "suggestedName": name,
         "suggestedVersion": version,
         "size": size,
+        // the install wizard says where it goes: install_local_appimage decides the same
+        "eep": local_way().await == Way::Add,
     }))
+}
+
+/// A file from disk goes through `eep add` wherever eep is ready for AppImages.
+async fn local_way() -> Way {
+    eep::Knows::for_install(&[Wanted::File])
+        .await
+        .install_way(&Wanted::File)
 }
 
 #[tauri::command]
@@ -930,6 +988,10 @@ pub async fn install_local_appimage(
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err("A name is required.".into());
+    }
+    // eep takes the file itself (it moves into /Applications)
+    if local_way().await == Way::Add {
+        return eep::add_file(&app, &src, &slug(&name)).await;
     }
     let _working = crate::util::Working::begin();
     let id = slug(&name);

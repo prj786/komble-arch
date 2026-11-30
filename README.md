@@ -33,15 +33,25 @@ been run against a live pacman. Treat it as a working skeleton.
   keeps the AppImage's own `StartupWMClass`, so the desktop matches its
   window to the app (the right icon, and a click focuses it instead of
   starting a second copy).
-- **eep apps** — where ewe's `eep` is on PATH: apps prebuilt from the Nix
-  binary cache, one card per app in `~/Applications`. They show in Discover
-  (source "eep"), Installed and Updates; install, update and remove run
-  `eep` as you, with no password (`src-tauri/src/eep.rs`). Every eep command
+- **eep apps** — where ewe's `eep` is on PATH: apps in `/Applications`, one
+  `<Name>.eep` folder each, delivered from Arch's repositories (`arch`), the
+  makers' AppImage or the Nix cache. They show in Discover (source "eep"),
+  Installed and Updates; install, update and remove run `eep`, which asks
+  for the password itself through polkit (`src-tauri/src/eep.rs`). An app
+  of eep's catalog found anywhere else goes through eep too: a repository
+  package eep lists as an `arch` app is `eep install <id>`, not `pacman -S`;
+  an AppImage is `eep install` when eep has the app, else Komble's download
+  (or a dropped file) is handed to `eep add`; removing an app eep installed
+  is `eep remove`. Libraries, AUR builds and system updates stay with
+  pacman and `komble-helper`, and so does everything while eep is missing or
+  `eep doctor` is not ready for that source; with updates waiting, eep
+  refuses an `arch` app and Komble says to update first. Every eep command
   prints one JSON object and exits 0, so Komble reads the reply
   (`{"ok":false,"error":…}` is the failure, never the exit status); the
-  progress bar is Nix's own fetch lines on eep's stderr, and the update count
-  is `eep updates --count`. Without eep none of it shows and nothing is
-  spawned. Mock: `dev-mock.html` (`?noeep`, `?eepdown`, `?eepfail=install`).
+  progress bar is eep's activity file (`$XDG_RUNTIME_DIR/eep/activity.json`),
+  and the update count is `eep updates --count`. Without eep none of it
+  shows and nothing is spawned. Mock: `dev-mock.html` (`?noeep`,
+  `?eepdown`, `?eepfail=install`).
 - **Updates** — repo, AUR, AppImage and eep updates in one view. The bar's
   update indicator is the desktop's own (it counts with `checkupdates`
   whether or not Komble runs); Komble pokes it after every transaction.

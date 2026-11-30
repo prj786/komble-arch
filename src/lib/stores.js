@@ -22,6 +22,21 @@ export const eepError = writable("");
 /** eep apps eep is working on, "eep:<id>" → install | update | remove —
  *  shared like busyPkgs, so a card, the app page and a row agree */
 export const eepBusy = writable({});
+/** eep's apps by the key a card found elsewhere has: `pkg:<package>` for an
+ *  `arch` app, an AppImage's id for the eep app of the same id. The backend
+ *  installs and removes these through eep by the same match (eep.rs
+ *  `Knows`); a card shows one eep installed as installed (pacman knows it
+ *  as `eep-<id>`). */
+export const eepTwins = derived(eepApps, (apps) => {
+  const m = new Map();
+  for (const a of apps) {
+    m.set(a.eep, a);
+    if (a.source === "arch" && a.package) m.set(`pkg:${a.package}`, a);
+  }
+  return m;
+});
+/** Where eep is ready to install from (`eep doctor`): { arch, appimage, nix } */
+export const eepReady = writable({});
 // names of EVERY installed package (pacman -Qq), not only the ones Komble
 // installed — a Set, refreshed with refreshPkgs()
 export const installedPkgNames = writable(new Set());
