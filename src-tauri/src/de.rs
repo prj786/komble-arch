@@ -298,7 +298,7 @@ pub async fn app_manifest(app: tauri::AppHandle) -> Result<serde_json::Value, St
                 .collect()
         })
         .unwrap_or_default();
-    let appimages: Vec<serde_json::Value> = manifest
+    let mut appimages: Vec<serde_json::Value> = manifest
         .get("appimages")
         .and_then(|v| v.as_array())
         .map(|arr| {
@@ -312,6 +312,27 @@ pub async fn app_manifest(app: tauri::AppHandle) -> Result<serde_json::Value, St
                 .collect()
         })
         .unwrap_or_default();
+    // an app eep installed is here too (pacman knows it as `eep-<id>`):
+    // eep is asked once, and only when something is missing otherwise
+    if pkgs
+        .iter()
+        .chain(&appimages)
+        .any(|e| e["installed"] == false)
+    {
+        use crate::eep::Wanted;
+        let eep = crate::eep::Knows::installed().await;
+        for (list, key) in [(&mut pkgs, "package"), (&mut appimages, "id")] {
+            for e in list.iter_mut().filter(|e| e["installed"] == false) {
+                let name = e[key].as_str().unwrap_or("").to_string();
+                let wanted = if key == "id" {
+                    Wanted::AppImage(&name)
+                } else {
+                    Wanted::Package(&name)
+                };
+                e["installed"] = serde_json::json!(eep.has(&wanted));
+            }
+        }
+    }
     Ok(serde_json::json!({
         "available": true,
         "packages": pkgs,

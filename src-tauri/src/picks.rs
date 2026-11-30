@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::eep::{Knows, Wanted};
+
 const FILE: &str = "ewe/install-picks.json";
 
 fn picks_path() -> PathBuf {
@@ -114,7 +116,9 @@ pub async fn install_picks(app: tauri::AppHandle) -> Result<Value, String> {
     let Ok(text) = std::fs::read_to_string(&path) else {
         return Ok(json!({"available": false}));
     };
-    // what is here: pacman for packages, Komble's registry for AppImages
+    // what is here: pacman for packages, Komble's registry for AppImages,
+    // and eep for an app it installed into /Applications (asked once, and
+    // only when something is not here otherwise)
     let (_, all) = parse(&text);
     let mut have: Vec<String> = Vec::new();
     let appimages: Vec<String> = crate::registry::appimages(&app)
@@ -122,12 +126,20 @@ pub async fn install_picks(app: tauri::AppHandle) -> Result<Value, String> {
         .iter()
         .filter_map(|a| a["id"].as_str().map(String::from))
         .collect();
+    let mut eep = None;
     for p in &all {
-        let here = if p.source == "appimage" {
-            appimages.contains(&p.pkg)
+        let (mut here, wanted) = if p.source == "appimage" {
+            (appimages.contains(&p.pkg), Wanted::AppImage(&p.pkg))
         } else {
-            crate::pacman::installed_version(&p.pkg).await.is_some()
+            let here = crate::pacman::installed_version(&p.pkg).await.is_some();
+            (here, Wanted::Package(&p.pkg))
         };
+        if !here {
+            if eep.is_none() {
+                eep = Some(Knows::installed().await);
+            }
+            here = eep.as_ref().is_some_and(|k| k.has(&wanted));
+        }
         if here {
             have.push(p.pkg.clone());
         }

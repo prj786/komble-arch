@@ -99,7 +99,7 @@
             ? "Couldn’t read the eep app list"
             : q2
               ? `${merged.length.toLocaleString()} result${merged.length === 1 ? "" : "s"}`
-              : `${$eepApps.length.toLocaleString()} apps from eep, ready-built: no build, no password`
+              : `${$eepApps.length.toLocaleString()} apps from eep, ready-built, installed to Applications`
         : $catalogLoading
           ? "Loading the catalog…"
           : q2

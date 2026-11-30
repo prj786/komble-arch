@@ -1,20 +1,28 @@
-//! eep apps, through the `eep` CLI (ewe's app manager: apps prebuilt from
-//! the Nix binary cache, one card per app in `~/Applications`). The CLI is
-//! the single implementation — it plans, fetches, writes the card and the
-//! launcher entry; this file only runs it and hands its JSON to the UI.
+//! eep apps, through the `eep` CLI (ewe's app manager). Since 2026-11-30 an
+//! app eep installs lives in `/Applications`, one `<Name>.eep` folder each,
+//! delivered the fastest way eep's catalog names: `arch` (a package of
+//! Arch's repositories, linked into /usr by a small pacman package
+//! `eep-<id>`), `appimage` or `nix`. The CLI is the single implementation —
+//! it plans, fetches, asks for the password itself (polkit) and writes the
+//! folder and the launcher entry; this file only runs it and hands its JSON
+//! to the UI. Komble never wraps eep in its own pkexec.
 //!
 //! Every eep command prints ONE JSON object on stdout and exits 0; a failure
 //! is `{"ok":false,"error":"…"}`. So the reply decides, never the exit
 //! status. Without `eep` on PATH the source does not exist: nothing is
-//! spawned and the UI shows no eep anything. No root, no pkexec: eep works
-//! as the user (Nix's daemon does the store).
+//! spawned and the UI shows no eep anything.
+//!
+//! An app of eep's catalog that Komble finds elsewhere — a repository
+//! package, an AppImage — goes through eep as well, so Komble and `eep`
+//! leave the machine the same way ([`Knows`]).
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -80,6 +88,16 @@ async fn run(args: &[&str]) -> Result<Value, String> {
     run_bin(BIN, args).await
 }
 
+/// The same, with the program injectable: `eep` is the program and any
+/// leading arguments (`["eep"]`; a test's stand-in is `["sh", script]`).
+async fn run_as(eep: &[&str], args: &[&str]) -> Result<Value, String> {
+    let Some((bin, lead)) = eep.split_first() else {
+        return Err(NO_ANSWER.into());
+    };
+    let argv: Vec<&str> = lead.iter().chain(args).copied().collect();
+    run_bin(bin, &argv).await
+}
+
 async fn run_bin(bin: &str, args: &[&str]) -> Result<Value, String> {
     let out = Command::new(bin)
         .args(args)
@@ -96,8 +114,8 @@ async fn run_bin(bin: &str, args: &[&str]) -> Result<Value, String> {
 /// Pieces fetched so far, read off Nix's own lines on eep's stderr: "these
 /// 38 paths will be fetched (…)" (or "this path will be fetched") first,
 /// then one "copying path '…' from '…'" per piece, patched ones included.
-/// eep has no progress JSON (yet); when Nix words it differently the bar
-/// simply stays indeterminate.
+/// The progress of an eep from before its activity file ([`activity_of`]);
+/// when Nix words it differently the bar simply stays indeterminate.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Fetching {
     total: u64,
@@ -131,21 +149,101 @@ impl Fetching {
     }
 }
 
-/// `install-progress` for each app of a running command — the same event
-/// the AppImage downloads send, under the id the UI gives eep apps.
-fn emit(app: &AppHandle, ids: &[String], phase: &str, f: &Fetching) {
-    for id in ids {
-        let _ = app.emit(
-            "install-progress",
-            json!({ "id": format!("eep:{id}"), "phase": phase, "downloaded": f.done, "total": f.total }),
-        );
+/// `install-progress` for one app of a running command — the same event
+/// the AppImage downloads send, under the key its card has: `eep:<id>`
+/// for an eep app, `pkg:<name>` or an AppImage's id for one found there.
+fn emit(app: &AppHandle, key: &str, phase: &str, done: u64, total: u64) {
+    let _ = app.emit(
+        "install-progress",
+        json!({ "id": key, "phase": phase, "downloaded": done, "total": total }),
+    );
+}
+
+/// `$XDG_RUNTIME_DIR/eep/activity.json`: what eep is doing, rewritten
+/// several times a second while it works and gone once it is idle.
+fn activity_file() -> Option<PathBuf> {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|d| !d.is_empty())
+        .map(|d| PathBuf::from(d).join("eep/activity.json"))
+}
+
+fn pid_alive(pid: u64) -> bool {
+    Path::new("/proc").join(pid.to_string()).exists()
+}
+
+/// One app's entry of the activity file as the UI's progress: (phase, done,
+/// total bytes). An entry whose `pid` no longer runs is a leftover; `failed`
+/// says nothing here (eep's reply carries the error).
+fn activity_of(
+    v: &Value,
+    id: &str,
+    alive: impl Fn(u64) -> bool,
+) -> Option<(&'static str, u64, u64)> {
+    let a = items(v, "apps").find(|a| {
+        string_of(a.get("id")) == id && a.get("pid").and_then(Value::as_u64).is_none_or(&alive)
+    })?;
+    match string_of(a.get("state")).as_str() {
+        "waiting" => Some(("downloading", 0, 0)),
+        "downloading" => Some(("downloading", u64_of(a.get("done")), u64_of(a.get("total")))),
+        "finishing" => Some(("integrating", 0, 0)),
+        _ => None,
     }
 }
 
-/// Run an install or update with its fetch progress streamed to the UI.
-async fn run_watched(app: &AppHandle, ids: &[String], args: &[&str]) -> Result<Value, String> {
-    let (app, ids) = (app.clone(), ids.to_vec());
-    run_streamed(BIN, args, move |f| emit(&app, &ids, "downloading", f)).await
+/// Read the activity file every quarter second until aborted; `on_change`
+/// hears each new content. A missing or half-written file is skipped.
+async fn watch_activity<F: Fn(&Value) + Send + 'static>(file: PathBuf, on_change: F) {
+    let mut last = String::new();
+    loop {
+        if let Ok(text) = tokio::fs::read_to_string(&file).await {
+            if text != last {
+                if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    on_change(&v);
+                    last = text;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// Run an install or update with its progress streamed to the UI, each app
+/// (`ids[i]`) under its card's key (`keys[i]`): eep's activity file, or Nix's
+/// fetch lines from an eep that has none.
+async fn run_watched(
+    app: &AppHandle,
+    ids: &[String],
+    keys: &[String],
+    args: &[&str],
+) -> Result<Value, String> {
+    let heard = Arc::new(AtomicBool::new(false));
+    let watcher = activity_file().map(|file| {
+        let pairs: Vec<(String, String)> = ids.iter().cloned().zip(keys.iter().cloned()).collect();
+        let (app, heard) = (app.clone(), heard.clone());
+        tokio::spawn(watch_activity(file, move |v| {
+            for (id, key) in &pairs {
+                if let Some((phase, done, total)) = activity_of(v, id, pid_alive) {
+                    heard.store(true, Ordering::Relaxed);
+                    emit(&app, key, phase, done, total);
+                }
+            }
+        }))
+    });
+    let (app, keys) = (app.clone(), keys.to_vec());
+    let r = run_streamed(BIN, args, move |f| {
+        if !heard.load(Ordering::Relaxed) {
+            for key in &keys {
+                emit(&app, key, "downloading", f.done, f.total);
+            }
+        }
+    })
+    .await;
+    // stopped for good before the caller's `done`: no late bar after it
+    if let Some(w) = watcher {
+        w.abort();
+        let _ = w.await;
+    }
+    r
 }
 
 /// Run one command, reading its stderr as it comes: `on_fetch` hears every
@@ -186,14 +284,28 @@ where
 
 const NOT_HERE: &str = "eep is not installed on this machine";
 
-/// install / update / remove, as the user. Holds a `Working` guard: closing
-/// the window mid-download lets it finish (lib.rs). `done` always follows,
-/// so a card never stays "Installing…" after a failure.
+/// install / update / remove of eep's own apps (eep asks for the password
+/// when it needs one), each shown under `eep:<id>`.
 async fn change(app: &AppHandle, verb: &str, ids: Vec<String>) -> Result<Value, String> {
+    let keys: Vec<String> = ids.iter().map(|id| format!("eep:{id}")).collect();
+    change_as(app, verb, &ids, &keys)
+        .await
+        .map(|v| changed_of(&v))
+}
+
+/// The same, each app under its card's key. Holds a `Working` guard:
+/// closing the window mid-download lets it finish (lib.rs). `done` always
+/// follows, so a card never stays "Installing…" after a failure.
+async fn change_as(
+    app: &AppHandle,
+    verb: &str,
+    ids: &[String],
+    keys: &[String],
+) -> Result<Value, String> {
     if !present() {
         return Err(NOT_HERE.into());
     }
-    for id in &ids {
+    for id in ids {
         check_id(id)?;
     }
     if ids.is_empty() && verb != "update" {
@@ -205,10 +317,238 @@ async fn change(app: &AppHandle, verb: &str, ids: Vec<String>) -> Result<Value, 
     let r = if verb == "remove" {
         run(&args).await
     } else {
-        run_watched(app, &ids, &args).await
+        run_watched(app, ids, keys, &args).await
     };
-    emit(app, &ids, "done", &Fetching::default());
-    r.map(|v| changed_of(&v))
+    for key in keys {
+        emit(app, key, "done", 0, 0);
+    }
+    r
+}
+
+// ── apps Komble finds elsewhere ─────────────────────────────────────────────
+// A repository package or an AppImage that eep's catalog offers is installed
+// and removed through eep, whichever page the person found it on: Komble and
+// `eep` then leave the machine the same way (the app in /Applications). What
+// is not eep's — libraries, AUR builds, a package eep's catalog lacks —
+// stays with Komble's pacman and AppImage code; so does everything while eep
+// is missing or not ready for that source. The UI marks the same apps
+// installed by the same match (stores.js `eepTwins`).
+
+/// What Komble is about to install or remove, as its own pages know it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Wanted<'a> {
+    /// a package of the repositories: the `arch` app whose `package` it is
+    Package(&'a str),
+    /// an AppImage of Komble's catalog: the eep app of the same id
+    AppImage(&'a str),
+    /// an .AppImage file, downloaded or picked from disk
+    File,
+}
+
+/// The way an install takes.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Way {
+    /// `eep install <id>`
+    Install(String),
+    /// `eep add <file>`: an AppImage eep's catalog does not offer
+    Add,
+    /// eep refuses an `arch` app while this many system updates wait
+    Behind(u64),
+    /// Komble's own code, as before eep
+    Komble,
+}
+
+/// What eep says about this machine, read once per action: its catalog
+/// (`eep available`), its readiness (`eep doctor`), its own apps (`eep list
+/// --all`). None = no answer — no eep, or it could not say — and Komble
+/// does what it did before.
+#[derive(Debug, Default)]
+pub(crate) struct Knows {
+    available: Option<Value>,
+    doctor: Option<Value>,
+    list: Option<Value>,
+}
+
+impl Knows {
+    /// Before installing these.
+    pub(crate) async fn for_install(wanted: &[Wanted<'_>]) -> Self {
+        if !present() {
+            return Self::default();
+        }
+        Self::read_for_install(&[BIN], wanted).await
+    }
+
+    async fn read_for_install(eep: &[&str], wanted: &[Wanted<'_>]) -> Self {
+        let mut k = Self::default();
+        if wanted.iter().any(|w| !matches!(w, Wanted::File)) {
+            k.available = run_as(eep, &["available"]).await.ok();
+        }
+        // the doctor counts the system's waiting updates: asked only when
+        // its answer decides something
+        if wanted
+            .iter()
+            .any(|w| !matches!(w, Wanted::Package(_)) || k.twin(w).is_some())
+        {
+            k.doctor = run_as(eep, &["doctor"]).await.ok();
+        }
+        k
+    }
+
+    /// Before removing, or telling whether something is here.
+    pub(crate) async fn installed() -> Self {
+        if !present() {
+            return Self::default();
+        }
+        Self::read_installed(&[BIN]).await
+    }
+
+    async fn read_installed(eep: &[&str]) -> Self {
+        let (available, list) =
+            tokio::join!(run_as(eep, &["available"]), run_as(eep, &["list", "--all"]));
+        Self {
+            available: available.ok(),
+            doctor: None,
+            list: list.ok(),
+        }
+    }
+
+    /// The catalog app `w` is, whatever its state.
+    fn twin(&self, w: &Wanted) -> Option<&Value> {
+        items(self.available.as_ref()?, "apps").find(|a| match w {
+            Wanted::Package(p) => {
+                string_of(a.get("source")) == "arch" && string_of(a.get("package")) == *p
+            }
+            Wanted::AppImage(id) => string_of(a.get("id")) == *id,
+            Wanted::File => false,
+        })
+    }
+
+    pub(crate) fn install_way(&self, w: &Wanted) -> Way {
+        // an eep from before /Applications has no `pacman` in its doctor:
+        // it installs its own Nix apps, nothing found elsewhere
+        let Some(doctor) = self.doctor.as_ref().filter(|d| routes(d)) else {
+            return Way::Komble;
+        };
+        match self.twin(w).filter(|a| offered(a)) {
+            Some(a) => {
+                let source = string_of(a.get("source"));
+                let behind = u64_of(doctor.pointer("/pacman/behind"));
+                if source == "arch" && behind > 0 {
+                    Way::Behind(behind)
+                } else if ready_for(doctor, &source) {
+                    Way::Install(string_of(a.get("id")))
+                } else {
+                    Way::Komble
+                }
+            }
+            None if matches!(w, Wanted::Package(_)) => Way::Komble,
+            None if ready_for(doctor, "appimage") => Way::Add,
+            None => Way::Komble,
+        }
+    }
+
+    /// The eep app to remove for `w`: one eep installed, never one pacman
+    /// itself has (`by: "pacman"`).
+    pub(crate) fn removal(&self, w: &Wanted) -> Option<String> {
+        if let Some(a) = self.twin(w) {
+            if is_installed(a) && string_of(a.get("by")) != "pacman" {
+                return Some(string_of(a.get("id")));
+            }
+        }
+        items(self.list.as_ref()?, "apps")
+            .find(|a| {
+                bool_of(a.get("bundle"))
+                    && match w {
+                        Wanted::Package(p) => string_of(a.get("package")) == *p,
+                        Wanted::AppImage(id) => string_of(a.get("id")) == *id,
+                        Wanted::File => false,
+                    }
+            })
+            .map(|a| string_of(a.get("id")))
+    }
+
+    /// Is `w` here as eep sees it? (pacman's own name for it may be
+    /// `eep-<id>`, so `pacman -Q` alone cannot tell.)
+    pub(crate) fn has(&self, w: &Wanted) -> bool {
+        self.twin(w).is_some_and(is_installed) || self.removal(w).is_some()
+    }
+}
+
+/// An eep that installs into /Applications: its doctor has a `pacman` part.
+fn routes(doctor: &Value) -> bool {
+    doctor.get("pacman").is_some_and(Value::is_object)
+}
+
+/// Is eep ready to install from `source`? Its doctor's word for that source
+/// (`pacman` for an `arch` app) when it has one, else its overall `ready`.
+fn ready_for(doctor: &Value, source: &str) -> bool {
+    let key = if source == "arch" { "pacman" } else { source };
+    doctor
+        .get(key)
+        .and_then(|s| s.get("ready"))
+        .and_then(Value::as_bool)
+        .or_else(|| doctor.get("ready").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+/// Can eep install it from this release? (`unavailable` says why not.)
+fn offered(a: &Value) -> bool {
+    match a.get("unavailable") {
+        Some(Value::String(s)) => s.trim().is_empty(),
+        Some(Value::Bool(b)) => !b,
+        _ => true,
+    }
+}
+
+fn is_installed(a: &Value) -> bool {
+    matches!(
+        a.get("installed"),
+        Some(Value::String(_) | Value::Bool(true))
+    )
+}
+
+/// What the person reads when eep would refuse an `arch` app.
+pub(crate) fn behind(n: u64) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!(
+        "{n} system update{s} waiting. Update the system first (Updates), then install the app."
+    )
+}
+
+/// `eep install` for apps found elsewhere, each under its card's key.
+pub(crate) async fn install_for(
+    app: &AppHandle,
+    ids: &[String],
+    keys: &[String],
+) -> Result<Value, String> {
+    let r = change_as(app, "install", ids, keys).await;
+    let _ = app.emit("eep-changed", ());
+    r
+}
+
+/// `eep remove` for an app found elsewhere, under its card's key.
+pub(crate) async fn remove_for(app: &AppHandle, id: &str, key: &str) -> Result<Value, String> {
+    let r = change_as(app, "remove", &[id.to_string()], &[key.to_string()]).await;
+    let _ = app.emit("eep-changed", ());
+    r
+}
+
+/// `eep add <file>`: an .AppImage becomes an app in /Applications, and eep
+/// takes the file.
+pub(crate) async fn add_file(app: &AppHandle, file: &Path, key: &str) -> Result<Value, String> {
+    if !present() {
+        return Err(NOT_HERE.into());
+    }
+    let path = file
+        .to_str()
+        .filter(|p| p.starts_with('/'))
+        .ok_or_else(|| "the AppImage needs an absolute path".to_string())?;
+    let _working = crate::util::Working::begin();
+    emit(app, key, "integrating", 0, 0);
+    let r = run(&["add", path]).await;
+    emit(app, key, "done", 0, 0);
+    let _ = app.emit("eep-changed", ());
+    r
 }
 
 // ── the replies, normalised ─────────────────────────────────────────────────
@@ -246,6 +586,12 @@ pub struct EepApp {
     /// gui | cli | tool
     pub kind: String,
     pub version: String,
+    /// how eep delivers it: arch | appimage | nix ("" from an older eep)
+    pub source: String,
+    /// an `arch` app's pacman package; "" = none
+    pub package: String,
+    /// "pacman" when pacman itself (not eep) has it installed
+    pub by: String,
     /// one line (the catalog's descriptions carry hard line breaks)
     pub description: String,
     /// what the page shows: see [`icon_of`]; "" = the initial on its tile
@@ -271,6 +617,9 @@ fn apps_of(v: &Value) -> Vec<EepApp> {
                 name: if name.is_empty() { id.clone() } else { name },
                 kind: string_of(a.get("kind")),
                 version: string_of(a.get("version")),
+                source: string_of(a.get("source")),
+                package: string_of(a.get("package")),
+                by: string_of(a.get("by")),
                 description: string_of(a.get("description"))
                     .split_whitespace()
                     .collect::<Vec<_>>()
@@ -478,7 +827,12 @@ fn doctor_of(v: &Value) -> Value {
     } else if problems.is_empty() {
         problems.push("eep isn’t set up yet: eep doctor says what is missing.".into());
     }
-    json!({ "available": true, "ready": ready, "problems": problems })
+    // where an app found elsewhere goes through eep (Knows::install_way)
+    let from = |source| routes(v) && ready_for(v, source);
+    json!({
+        "available": true, "ready": ready, "problems": problems,
+        "sources": { "arch": from("arch"), "appimage": from("appimage"), "nix": from("nix") },
+    })
 }
 
 // ── commands ────────────────────────────────────────────────────────────────
@@ -904,5 +1258,320 @@ mod tests {
             f.feed("copying path '/nix/store/c' from 'https://cache.nixos.org'...");
         }
         assert_eq!(f, Fetching { total: 4, done: 4 });
+    }
+
+    // ── which way an install takes ──
+
+    /// `eep available` as the eep of /Applications answers it.
+    fn catalog() -> Value {
+        json!({ "ok": true, "release": "2026.11.30", "apps": [
+            { "id": "firefox", "name": "Firefox", "kind": "gui", "version": "146.0-1",
+              "source": "arch", "package": "firefox", "download": 80000000u64, "disk": 250000000u64,
+              "unavailable": null, "installed": null, "update": false },
+            { "id": "telegram", "name": "Telegram", "kind": "gui", "version": "6.3.1-1",
+              "source": "arch", "package": "telegram-desktop", "unavailable": null,
+              "installed": "6.3.0-1", "update": false },
+            { "id": "gimp", "name": "GIMP", "kind": "gui", "version": "3.2.8-1",
+              "source": "arch", "package": "gimp", "installed": "3.2.8-1", "by": "pacman" },
+            { "id": "inkscape", "name": "Inkscape", "kind": "gui", "version": "1.4-1",
+              "source": "arch", "package": "inkscape", "unavailable": "not in the repositories" },
+            { "id": "obsidian", "name": "Obsidian", "kind": "gui", "version": "1.9.2",
+              "source": "appimage", "package": null, "installed": null },
+            { "id": "zed", "name": "Zed", "kind": "gui", "version": "0.190",
+              "source": "nix", "package": null, "installed": "0.189" },
+            { "id": "ripgrep", "name": "ripgrep", "kind": "cli", "version": "15.2.0-1",
+              "source": "arch", "package": "ripgrep", "installed": null }
+        ]})
+    }
+
+    fn doctor(behind: u64) -> Value {
+        json!({ "ok": true, "ready": true,
+                "pacman": { "ready": true, "behind": behind },
+                "nix": { "store": "daemon", "error": null } })
+    }
+
+    fn knows(available: Option<Value>, doctor: Option<Value>, list: Option<Value>) -> Knows {
+        Knows {
+            available,
+            doctor,
+            list,
+        }
+    }
+
+    #[test]
+    fn a_package_eeps_catalog_offers_goes_through_eep() {
+        let k = knows(Some(catalog()), Some(doctor(0)), None);
+        let way = |p| k.install_way(&Wanted::Package(p));
+        assert_eq!(way("firefox"), Way::Install("firefox".into()));
+        // matched by its pacman package, installed under eep's id
+        assert_eq!(way("telegram-desktop"), Way::Install("telegram".into()));
+        // a command-line app of the catalog is eep's too
+        assert_eq!(way("ripgrep"), Way::Install("ripgrep".into()));
+        // a library, an id that is not a package name, an AppImage or Nix app
+        assert_eq!(way("zlib"), Way::Komble);
+        assert_eq!(way("telegram"), Way::Komble);
+        assert_eq!(way("obsidian"), Way::Komble);
+        assert_eq!(way("zed"), Way::Komble);
+        // what eep cannot install from this release stays pacman's
+        assert_eq!(way("inkscape"), Way::Komble);
+    }
+
+    #[test]
+    fn a_system_with_updates_waiting_is_told_not_bypassed() {
+        let k = knows(Some(catalog()), Some(doctor(12)), None);
+        assert_eq!(k.install_way(&Wanted::Package("firefox")), Way::Behind(12));
+        // only an `arch` app waits for the system
+        assert_eq!(k.install_way(&Wanted::Package("zlib")), Way::Komble);
+        assert_eq!(
+            k.install_way(&Wanted::AppImage("obsidian")),
+            Way::Install("obsidian".into())
+        );
+        assert_eq!(k.install_way(&Wanted::File), Way::Add);
+        assert!(behind(1).starts_with("1 system update waiting."));
+        assert!(behind(12).starts_with("12 system updates waiting."));
+    }
+
+    #[test]
+    fn an_appimage_goes_to_applications_by_install_or_add() {
+        let k = knows(Some(catalog()), Some(doctor(0)), None);
+        let way = |id| k.install_way(&Wanted::AppImage(id));
+        assert_eq!(way("obsidian"), Way::Install("obsidian".into()));
+        // the same app by its id, the fastest way eep's catalog names
+        assert_eq!(way("firefox"), Way::Install("firefox".into()));
+        assert_eq!(way("zed"), Way::Install("zed".into()));
+        // not in the catalog, or not installable from it: Komble's download, `eep add`
+        assert_eq!(way("zettlr"), Way::Add);
+        assert_eq!(way("inkscape"), Way::Add);
+        assert_eq!(k.install_way(&Wanted::File), Way::Add);
+    }
+
+    #[test]
+    fn without_a_ready_eep_komble_does_what_it_did() {
+        let all = [
+            Wanted::Package("firefox"),
+            Wanted::AppImage("obsidian"),
+            Wanted::AppImage("zettlr"),
+            Wanted::File,
+        ];
+        let komble = |k: &Knows| all.iter().all(|w| k.install_way(w) == Way::Komble);
+        // no eep, or one that could not answer
+        assert!(komble(&Knows::default()));
+        assert!(komble(&knows(Some(catalog()), None, None)));
+        // an eep from before /Applications: no `pacman` in its doctor
+        let nix_only = json!({ "ok": true, "ready": true, "nix": { "error": null } });
+        assert!(komble(&knows(Some(catalog()), Some(nix_only), None)));
+        // not ready at all
+        let not = json!({ "ok": true, "ready": false, "pacman": { "ready": false, "behind": 0 } });
+        assert!(komble(&knows(Some(catalog()), Some(not), None)));
+        // ready for one source, not another: per app
+        let some = json!({ "ok": true, "ready": false,
+                           "pacman": { "ready": true, "behind": 0 },
+                           "appimage": { "ready": false }, "nix": { "ready": false } });
+        let k = knows(Some(catalog()), Some(some), None);
+        assert_eq!(
+            k.install_way(&Wanted::Package("firefox")),
+            Way::Install("firefox".into())
+        );
+        assert_eq!(k.install_way(&Wanted::AppImage("zed")), Way::Komble);
+        assert_eq!(k.install_way(&Wanted::AppImage("obsidian")), Way::Komble);
+        assert_eq!(k.install_way(&Wanted::File), Way::Komble);
+        // the catalog unreadable: packages stay pacman's, files still go to eep
+        let k = knows(None, Some(doctor(0)), None);
+        assert_eq!(k.install_way(&Wanted::Package("firefox")), Way::Komble);
+        assert_eq!(k.install_way(&Wanted::AppImage("obsidian")), Way::Add);
+    }
+
+    #[test]
+    fn only_what_eep_installed_is_removed_through_eep() {
+        let list = json!({ "ok": true, "apps": [
+            { "id": "telegram", "name": "Telegram", "source": "arch", "version": "6.3.0-1",
+              "card": "/Applications/Telegram.eep", "bundle": true, "package": "telegram-desktop" },
+            { "id": "notes", "name": "Notes", "source": "appimage", "version": "local",
+              "card": "/Applications/Notes.eep", "bundle": true },
+            { "id": "vlc", "name": "VLC", "source": "system", "version": "3.0.21",
+              "card": "/usr/share/eep/vlc.eep", "bundle": false, "package": "vlc" }
+        ]});
+        let k = knows(Some(catalog()), None, Some(list));
+        let gone = |w| k.removal(&w);
+        assert_eq!(
+            gone(Wanted::Package("telegram-desktop")),
+            Some("telegram".into())
+        );
+        assert_eq!(gone(Wanted::AppImage("zed")), Some("zed".into()));
+        // added from a file: only `eep list` knows it
+        assert_eq!(gone(Wanted::AppImage("notes")), Some("notes".into()));
+        // pacman's own package, eep's card of it, or not installed: not eep's
+        assert_eq!(gone(Wanted::Package("gimp")), None);
+        assert_eq!(gone(Wanted::Package("vlc")), None);
+        assert_eq!(gone(Wanted::Package("firefox")), None);
+        assert_eq!(gone(Wanted::AppImage("obsidian")), None);
+        // here, whoever installed it
+        assert!(k.has(&Wanted::Package("telegram-desktop")));
+        assert!(k.has(&Wanted::Package("gimp")));
+        assert!(k.has(&Wanted::AppImage("notes")));
+        assert!(!k.has(&Wanted::Package("firefox")));
+        assert!(!Knows::default().has(&Wanted::Package("telegram-desktop")));
+    }
+
+    /// A stand-in eep that answers per command and logs what it was asked,
+    /// run through sh (never exec'd: no ETXTBSY race with other tests).
+    fn stand_in(dir: &Path, available: &Value, doctor: &Value, list: &Value) -> String {
+        std::fs::create_dir_all(dir).unwrap();
+        for (name, v) in [("available", available), ("doctor", doctor), ("list", list)] {
+            std::fs::write(dir.join(name), v.to_string()).unwrap();
+        }
+        let script = dir.join("eep");
+        std::fs::write(
+            &script,
+            format!(
+                "d='{}'\necho \"$*\" >> \"$d/asked\"\ncat \"$d/$1\"\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        script.to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn knows_reads_eep_and_asks_the_doctor_only_when_it_decides() {
+        let dir = std::env::temp_dir().join(format!("komble-eep-knows-{}", std::process::id()));
+        let list = json!({ "ok": true, "apps": [] });
+        let eep = stand_in(&dir, &catalog(), &doctor(0), &list);
+        let asked = || std::fs::read_to_string(dir.join("asked")).unwrap_or_default();
+
+        // a library: the catalog says it is not eep's, the doctor is not asked
+        let w = Wanted::Package("zlib");
+        let k = Knows::read_for_install(&["sh", &eep], &[w]).await;
+        assert_eq!(k.install_way(&w), Way::Komble);
+        assert_eq!(asked(), "available\n");
+
+        let w = Wanted::Package("firefox");
+        let k = Knows::read_for_install(&["sh", &eep], &[w]).await;
+        assert_eq!(k.install_way(&w), Way::Install("firefox".into()));
+        assert_eq!(asked(), "available\navailable\ndoctor\n");
+
+        // a file needs no catalog
+        let k = Knows::read_for_install(&["sh", &eep], &[Wanted::File]).await;
+        assert_eq!(k.install_way(&Wanted::File), Way::Add);
+        assert!(asked().ends_with("doctor\ndoctor\n"));
+
+        let k = Knows::read_installed(&["sh", &eep]).await;
+        assert!(k.has(&Wanted::Package("gimp")));
+        assert!(asked().contains("list --all\n"));
+
+        // eep says no: as if it were not here
+        let no = json!({ "ok": false, "error": "no catalog yet: eep index update" });
+        let eep = stand_in(&dir, &no, &doctor(0), &no);
+        let w = Wanted::AppImage("obsidian");
+        let k = Knows::read_for_install(&["sh", &eep], &[w]).await;
+        assert_eq!(k.install_way(&w), Way::Add);
+        assert_eq!(
+            Knows::read_installed(&["sh", &eep])
+                .await
+                .removal(&Wanted::Package("telegram-desktop")),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_from_eeps_activity_file() {
+        let v = json!({ "eep_activity": 0, "apps": [
+            { "id": "firefox", "name": "Firefox", "what": "install", "state": "downloading",
+              "done": 20000000u64, "total": 80000000u64, "download": 80000000u64, "error": null, "pid": 4242 },
+            { "id": "zed", "name": "Zed", "what": "install", "state": "finishing", "pid": 4242 },
+            { "id": "gimp", "name": "GIMP", "what": "install", "state": "waiting", "pid": 4242 },
+            { "id": "vlc", "name": "VLC", "what": "install", "state": "failed", "error": "x", "pid": 4242 },
+            { "id": "obsidian", "name": "Obsidian", "what": "update", "state": "downloading",
+              "done": 5, "total": 10, "pid": 99 }
+        ]});
+        let alive = |pid| pid == 4242;
+        assert_eq!(
+            activity_of(&v, "firefox", alive),
+            Some(("downloading", 20000000, 80000000))
+        );
+        assert_eq!(activity_of(&v, "zed", alive), Some(("integrating", 0, 0)));
+        assert_eq!(activity_of(&v, "gimp", alive), Some(("downloading", 0, 0)));
+        // a failure is the reply's to tell; a dead eep's entry is a leftover
+        assert_eq!(activity_of(&v, "vlc", alive), None);
+        assert_eq!(activity_of(&v, "obsidian", alive), None);
+        assert_eq!(activity_of(&v, "ripgrep", alive), None);
+        // no pid: taken as running
+        let v =
+            json!({ "apps": [ { "id": "zed", "state": "downloading", "done": 1, "total": 2 } ] });
+        assert_eq!(
+            activity_of(&v, "zed", |_| false),
+            Some(("downloading", 1, 2))
+        );
+    }
+
+    #[tokio::test]
+    async fn the_activity_file_is_watched_as_it_changes() {
+        let dir = std::env::temp_dir().join(format!("komble-eep-activity-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("activity.json");
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let w = tokio::spawn(watch_activity(file.clone(), move |v| {
+            log.lock()
+                .unwrap()
+                .push(activity_of(v, "firefox", |_| true));
+        }));
+        let entry = |done: u64| json!({ "apps": [ { "id": "firefox", "state": "downloading", "done": done, "total": 100 } ] });
+        let wait_for = |n: usize| {
+            let seen = seen.clone();
+            async move {
+                for _ in 0..40 {
+                    if seen.lock().unwrap().len() >= n {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        };
+        std::fs::write(&file, entry(10).to_string()).unwrap();
+        wait_for(1).await;
+        // half-written: skipped, the next whole one read
+        std::fs::write(&file, "{\"apps\": [").unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        std::fs::write(&file, entry(60).to_string()).unwrap();
+        wait_for(2).await;
+        w.abort();
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                Some(("downloading", 10, 100)),
+                Some(("downloading", 60, 100))
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_doctor_says_where_apps_found_elsewhere_go() {
+        let d = doctor_of(
+            &json!({ "ok": true, "ready": true, "index": { "release": "r" },
+                                   "pacman": { "ready": true, "behind": 3 },
+                                   "appimage": { "ready": false } }),
+        );
+        assert_eq!(
+            d["sources"],
+            json!({ "arch": true, "appimage": false, "nix": true })
+        );
+        // an eep from before /Applications installs nothing found elsewhere
+        let d = doctor_of(&json!({ "ok": true, "ready": true, "index": { "release": "r" } }));
+        assert_eq!(
+            d["sources"],
+            json!({ "arch": false, "appimage": false, "nix": false })
+        );
+    }
+
+    #[test]
+    fn the_catalog_says_how_each_app_comes() {
+        let apps = apps_of(&catalog());
+        assert_eq!(apps[1].source, "arch");
+        assert_eq!(apps[1].package, "telegram-desktop");
+        assert_eq!(apps[2].by, "pacman");
+        assert_eq!(apps[4].package, "");
     }
 }

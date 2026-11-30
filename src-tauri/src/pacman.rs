@@ -31,6 +31,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::process::Command;
 
+use crate::eep::{self, Wanted, Way};
 use crate::registry;
 use crate::util::{estr, now_secs, which};
 
@@ -497,10 +498,31 @@ pub async fn package_info(package: String) -> Result<Value, String> {
 }
 
 // ── install / remove ────────────────────────────────────────────────────────
+/// An install or removal eep did for a package: pacman's state moved too
+/// (`eep-<id>`, the app's dependencies). eep's apps are its own, so Komble's
+/// registry does not record them.
+fn after_eep(r: Result<Value, String>) -> Result<String, String> {
+    invalidate_installed_cache();
+    crate::de::poke_updates();
+    r.map(|v| v.to_string())
+}
+
 #[tauri::command]
 pub async fn install_package(app: AppHandle, package: String) -> Result<String, String> {
     if !valid_pkg_name(&package) {
         return Err("invalid package name".into());
+    }
+    // an app of eep's catalog goes to /Applications through eep (eep.rs)
+    let wanted = Wanted::Package(&package);
+    match eep::Knows::for_install(&[wanted])
+        .await
+        .install_way(&wanted)
+    {
+        Way::Install(id) => {
+            return after_eep(eep::install_for(&app, &[id], &[format!("pkg:{package}")]).await)
+        }
+        Way::Behind(n) => return Err(eep::behind(n)),
+        Way::Add | Way::Komble => {}
     }
     let log = run_privileged(
         vec!["pacman", "-S", "--noconfirm", "--needed", "--", &package],
@@ -528,6 +550,16 @@ pub async fn install_package(app: AppHandle, package: String) -> Result<String, 
 pub async fn remove_package(app: AppHandle, package: String) -> Result<String, String> {
     if !valid_pkg_name(&package) {
         return Err("invalid package name".into());
+    }
+    // an app eep installed is eep's to remove: pacman knows it as `eep-<id>`
+    if let Some(id) = eep::Knows::installed()
+        .await
+        .removal(&Wanted::Package(&package))
+    {
+        let log = after_eep(eep::remove_for(&app, &id, &format!("pkg:{package}")).await)?;
+        let _ = registry::remove_package(&app, &package);
+        registry::manifest_forget("packages", &package);
+        return Ok(log);
     }
     // -Rs takes unused dependencies with it, which is what a user removing an
     // app means. It never removes something another package still needs.
@@ -623,17 +655,41 @@ pub async fn install_packages(app: AppHandle, packages: Vec<String>) -> Result<S
             return Err(format!("invalid package name: {p}"));
         }
     }
-    let names: Vec<&str> = packages.iter().map(String::as_str).collect();
+    // the apps of eep's catalog go through eep, in one `eep install`
+    let wanted: Vec<Wanted> = packages.iter().map(|p| Wanted::Package(p)).collect();
+    let knows = eep::Knows::for_install(&wanted).await;
+    let (mut ids, mut keys, mut names) = (Vec::new(), Vec::new(), Vec::new());
+    for p in &packages {
+        match knows.install_way(&Wanted::Package(p)) {
+            Way::Install(id) => {
+                ids.push(id);
+                keys.push(format!("pkg:{p}"));
+            }
+            Way::Behind(n) => return Err(eep::behind(n)),
+            Way::Add | Way::Komble => names.push(p.as_str()),
+        }
+    }
+    let mut log = String::new();
+    if !names.is_empty() {
+        log = install_repo_packages(&app, &names).await?;
+    }
+    if !ids.is_empty() {
+        log.push_str(&after_eep(eep::install_for(&app, &ids, &keys).await)?);
+    }
+    Ok(log)
+}
+
+async fn install_repo_packages(app: &AppHandle, names: &[&str]) -> Result<String, String> {
     let mut direct = vec!["pacman", "-S", "--noconfirm", "--needed", "--"];
     direct.extend(names.iter().copied());
     let mut helper = vec!["install-repo"];
     helper.extend(names.iter().copied());
     let log = run_privileged(direct, helper).await?;
 
-    for package in &packages {
+    for package in names {
         let version = installed_version(package).await.unwrap_or_default();
         let _ = registry::upsert_package(
-            &app,
+            app,
             package,
             json!({
                 "package": package,

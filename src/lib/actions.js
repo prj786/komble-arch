@@ -92,7 +92,8 @@ const setEepBusy = (keys, verb) =>
 
 /** Install, update or remove eep apps ([{eep, name}]): busy (eepBusy)
  *  while eep runs, the toasts every source has, eep's own words on a
- *  failure. No password: eep works as you. → true on success */
+ *  failure. The password, when one is needed, is eep's own prompt.
+ *  → true on success */
 export async function eepRun(verb, apps) {
   const [doing, done, call] = EEP_VERBS[verb];
   const keys = apps.map((a) => `eep:${a.eep}`);
@@ -100,7 +101,7 @@ export async function eepRun(verb, apps) {
   setEepBusy(keys, verb);
   let ok = false;
   try {
-    toast(`${doing} ${what}…`, "info");
+    toast(`${doing} ${what}. You may be asked for your password…`, "info");
     const r = await call(apps.map((a) => a.eep));
     const size = verb !== "remove" && r && r.download > 0 ? ` (${formatBytes(r.download)} downloaded)` : "";
     toast(`${done} ${what}${size}`, "success");

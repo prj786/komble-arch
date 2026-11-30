@@ -48,8 +48,8 @@
     }
   }
 
-  // eep apps: a card dropped into ~/Applications (Files, the web) is an
-  // install too — read the cards again whenever the page opens
+  // eep apps: one installed outside Komble (`eep` in a terminal, a card
+  // opened in Files) is here too — read them again whenever the page opens
   onMount(() => refreshEep());
 
   function removeEep(a) {
@@ -96,13 +96,13 @@
     {/if}
 
     {#if $eepOn || $eepInstalled.length}
-      <!-- eep apps (eep.rs): one card in ~/Applications each; no password -->
+      <!-- eep apps (eep.rs): one folder in /Applications each -->
       <Group title="eep apps · {$eepInstalled.length}">
         {#if $eepInstalled.length === 0}
           <div class="ewe-empty ewe-empty--compact">
             <span class="ewe-empty__icon"><Icon name="app" /></span>
             <div class="ewe-empty__title">No eep apps yet</div>
-            <div class="ewe-empty__desc">eep apps come ready-built and install without a password.</div>
+            <div class="ewe-empty__desc">eep apps come ready-built and live in Applications, one folder each.</div>
             <div class="ewe-empty__actions">
               <button class="ewe-btn ewe-btn--sm ewe-btn--secondary" on:click={() => route.set("discover")}>Discover apps</button>
             </div>

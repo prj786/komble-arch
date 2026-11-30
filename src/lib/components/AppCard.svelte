@@ -10,6 +10,7 @@
     busyPkgs,
     setPkgBusy,
     eepBusy,
+    eepTwins,
     toast
   } from "../stores";
   import { installFromItem, installPackage, installFirstParty } from "../api";
@@ -23,15 +24,19 @@
   $: isAur = isPkg && item.section === "aur";
   $: isEwe = isPkg && item.section === "ewe"; // first-party (GitHub release)
   $: isEep = item.kind === "eep"; // eep.rs: id "eep:<id>", installed = its version
-  $: prog = !isPkg && $progress[item.id];
+  // an app of eep's catalog found here installs through eep (eep.rs), its
+  // progress under this card's id
+  $: twin = isEep ? null : $eepTwins.get(item.id);
+  $: prog = $progress[item.id];
   // busy state is SHARED (stores.busyPkgs) so the detail modal agrees with us
   $: eepVerb = isEep && $eepBusy[item.id];
   $: pkgBusy = isPkg ? $busyPkgs.has(item.pkg) : !!eepVerb;
-  $: isInstalled = isPkg
-    ? item.installed || $trackedPkgs.some((d) => d.package === item.pkg)
-    : isEep
-      ? item.installed != null
-      : $installedIds.has(item.id);
+  $: isInstalled =
+    (isPkg
+      ? item.installed || $trackedPkgs.some((d) => d.package === item.pkg)
+      : isEep
+        ? item.installed != null
+        : $installedIds.has(item.id)) || twin?.installed != null;
   $: doing = eepVerb === "remove" ? "Removing" : eepVerb === "update" ? "Updating" : "Installing";
   $: pct = prog && prog.total > 0 ? Math.min(100, Math.round((prog.downloaded / prog.total) * 100)) : null;
   // App card, "Sources": repository names are a neutral Badge, the AUR is
