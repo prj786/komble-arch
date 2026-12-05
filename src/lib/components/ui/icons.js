@@ -44,6 +44,7 @@ export const ICONS = {
   monitorDown: 0xE421,
   history: 0xE1F5,
   eye: 0xE0BA,
+  eyeOff: 0xE0BB, // eye-off: hide a found app (Installed)
   app: 0xE426, // app-window
   // the side navigation
   compass: 0xE09B,

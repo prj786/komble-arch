@@ -27,6 +27,11 @@ export const appimageFileInfo = (path) => invoke("appimage_file_info", { path })
 // refresh = ask eep's server for a newer list first
 export const eepAvailable = (refresh = false) => invoke("eep_available", { refresh });
 export const eepList = () => invoke("eep_list");
+// every app in Applications (`eep list --all`): eep's own and every one found
+// on the computer, each with its card's icon as a data: URL; [] without eep
+export const eepApps = () => invoke("eep_apps");
+// start an installed app (`eep run <id>`); rejects with eep's words
+export const eepStart = (id) => invoke("eep_start", { id });
 export const eepInstall = (ids) => invoke("eep_install", { ids });
 export const eepRemove = (ids) => invoke("eep_remove", { ids });
 // no ids = every app with an update

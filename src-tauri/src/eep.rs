@@ -758,6 +758,242 @@ fn installed_of(v: &Value) -> Vec<EepInstalled> {
         .collect()
 }
 
+// ── every app in Applications ───────────────────────────────────────────────
+// `eep list --all`: eep's own apps and every app eep found on the computer
+// (`source = "system"`, id `sys-…`: pacman's, an AppImage, Steam, the
+// person's own launcher entries) — one card each, what ewe Files shows as
+// the Applications folder. The Installed page is that folder as a grid.
+
+/// One card of `eep list --all`.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EepCard {
+    pub id: String,
+    pub name: String,
+    /// gui | cli | tool
+    pub kind: String,
+    pub version: String,
+    /// nix | arch | appimage (eep's own) | system (found on the computer)
+    pub source: String,
+    /// a found app's origin: pacman | appimage | steam | flatpak | local |
+    /// toolbox | system; "" for eep's own
+    pub from: String,
+    /// pacman's package, when known
+    pub package: String,
+    /// the launcher entry (`firefox.desktop`), when the card names one
+    pub entry: String,
+    /// the card: a file, or a folder for an app that lives in Applications
+    /// (`bundle`)
+    pub card: String,
+    pub bundle: bool,
+    /// eep has fetched it (an app that just arrived is still coming)
+    pub present: bool,
+    /// the card's own icon as a data: URL ([`card_icon`]); "" = none
+    pub icon: String,
+    /// a package the `ewe` package depends on: it comes with ewe (pacman
+    /// would refuse to remove it)
+    pub with_ewe: bool,
+    /// a foreign package (`pacman -Qm`): from the AUR, or built here
+    pub aur: bool,
+}
+
+fn cards_of(v: &Value) -> Vec<EepCard> {
+    items(v, "apps")
+        .filter_map(|a| {
+            let id = string_of(a.get("id"));
+            let name = string_of(a.get("name"));
+            let source = string_of(a.get("source"));
+            let present = a.get("present").and_then(Value::as_bool).unwrap_or(true);
+            // a found app whose launcher entry is gone has left the
+            // computer: eep takes its card away by itself
+            if source == "system" && !present {
+                return None;
+            }
+            let card = string_of(a.get("card"));
+            let icon = Some(Path::new(&card))
+                .filter(|p| p.is_absolute())
+                .map(card_icon)
+                .unwrap_or_default();
+            Some(EepCard {
+                name: if name.is_empty() { id.clone() } else { name },
+                kind: string_of(a.get("kind")),
+                version: string_of(a.get("version")),
+                from: string_of(a.get("from")),
+                package: string_of(a.get("package")),
+                entry: string_of(a.get("entry")),
+                bundle: bool_of(a.get("bundle")),
+                present,
+                icon,
+                source,
+                card,
+                id,
+                ..EepCard::default()
+            })
+        })
+        .collect()
+}
+
+/// The largest card read at all: a 96 KB icon (eep's cap) is 128 KB of
+/// base64, everything else in a card is small.
+const CARD_MAX: u64 = 256 * 1024;
+const ICON_B64_MAX: usize = (96 * 1024usize).div_ceil(3) * 4;
+
+/// The two fields of a card that make its icon (eep/docs/CARD.md); every
+/// other field is eep's and ignored.
+#[derive(serde::Deserialize)]
+struct CardIcon {
+    icon_type: Option<String>,
+    icon_data: Option<String>,
+}
+
+/// The icon a card embeds (`icon_type` + `icon_data`), the one ewe Files
+/// shows, as a data: URL: a PNG or an SVG. A folder card (`<Name>.eep/`)
+/// keeps its card in `card.toml`. "" for a card without one, too big, or
+/// unreadable. Cached by path, size and mtime: the page reads every card
+/// again each time it opens.
+fn card_icon(card: &Path) -> String {
+    type Stamp = (u64, SystemTime);
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Stamp, String)>>> = OnceLock::new();
+    let file = if card.is_dir() {
+        card.join("card.toml")
+    } else {
+        card.to_path_buf()
+    };
+    let Ok(meta) = std::fs::metadata(&file) else {
+        return String::new();
+    };
+    if !meta.is_file() || meta.len() > CARD_MAX {
+        return String::new();
+    }
+    let stamp = (
+        meta.len(),
+        meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+    );
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(url) = cache.lock().ok().and_then(|c| {
+        c.get(&file)
+            .filter(|(s, _)| *s == stamp)
+            .map(|(_, url)| url.clone())
+    }) {
+        return url;
+    }
+    let url = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|text| icon_url_of(&text))
+        .unwrap_or_default();
+    if let Ok(mut c) = cache.lock() {
+        c.insert(file, (stamp, url.clone()));
+    }
+    url
+}
+
+/// A card's text → its icon as a data: URL, or None.
+fn icon_url_of(card_text: &str) -> Option<String> {
+    let c: CardIcon = toml::from_str(card_text).ok()?;
+    let mime = match c.icon_type?.trim() {
+        "image/png" => "image/png",
+        "image/svg+xml" => "image/svg+xml",
+        _ => return None,
+    };
+    let data: String = c.icon_data?.split_whitespace().collect();
+    let base64 = !data.is_empty()
+        && data.len() <= ICON_B64_MAX
+        && data
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='));
+    base64.then(|| format!("data:{mime};base64,{data}"))
+}
+
+/// The cards, through `eep list --all` (`eep` is the program and its
+/// leading arguments, a test's stand-in `["sh", script]`); None = no eep on
+/// this machine, so no cards.
+async fn read_cards(eep: Option<&[&str]>) -> Result<Vec<EepCard>, String> {
+    let Some(eep) = eep else {
+        return Ok(Vec::new());
+    };
+    Ok(cards_of(&run_as(eep, &["list", "--all"]).await?))
+}
+
+/// Mark what came with ewe and what came from the AUR, by pacman's word
+/// ([`crate::pacman::origins`]) — asked only when a card is pacman's.
+async fn with_origins(mut cards: Vec<EepCard>) -> Vec<EepCard> {
+    let pacmans = |c: &EepCard| c.from == "pacman" && !c.package.is_empty();
+    if cards.iter().any(pacmans) {
+        let (ewe, foreign) = crate::pacman::origins().await;
+        for c in cards.iter_mut().filter(|c| pacmans(c)) {
+            c.with_ewe = ewe.contains(&c.package);
+            c.aur = foreign.contains(&c.package);
+        }
+    }
+    cards
+}
+
+/// `eep run <id>` started through a small `sh`: eep execs the app, which
+/// keeps eep's stdout, so that is never Komble's pipe alone. The `sh` hands
+/// over the first line (eep's `{"ok":false,…}` when it could not start the
+/// app) and then drains the rest into /dev/null for as long as the app
+/// runs: the app never writes into a closed pipe once Komble stops reading
+/// or quits (SIGPIPE ignored in the drain only, not in the app). The same
+/// as ewe Files' `eep open`.
+const START_SH: &str = r#""$@" | { trap '' PIPE; IFS= read -r line; printf '%s\n' "$line"; exec >/dev/null; exec cat; }"#;
+
+/// Start an app and wait at most `wait` for eep's word. A line that is not
+/// eep's failure (the app's own output), or silence, means it started.
+async fn start_as(eep: &[&str], id: &str, wait: Duration) -> Result<(), String> {
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(START_SH)
+        .arg("eep-start")
+        .args(eep)
+        .args(["run", id])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        // its own process group: a signal to Komble's never takes the app along
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("couldn’t start eep: {e}"))?;
+    let out = child.stdout.take();
+    let first = async move {
+        let mut line = String::new();
+        if let Some(out) = out {
+            use tokio::io::AsyncReadExt;
+            let _ = BufReader::new(out.take(64 * 1024))
+                .read_line(&mut line)
+                .await;
+        }
+        line
+    };
+    let line = tokio::time::timeout(wait, first).await.unwrap_or_default();
+    // the sh ends with the app; reaped then, whether or not Komble still runs
+    tokio::spawn(async move {
+        let _ = child.wait().await;
+    });
+    match start_failure(&line) {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
+}
+
+/// eep's reply on the first line → its error in short words; None when it
+/// is no failure (the app's own output, nothing, or `"ok": true`).
+fn start_failure(line: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(line.trim()).ok()?;
+    if v.get("ok") != Some(&Value::Bool(false)) {
+        return None;
+    }
+    let text = v
+        .get("error")
+        .and_then(Value::as_str)
+        .and_then(|e| e.lines().map(str::trim).find(|l| !l.is_empty()))
+        .unwrap_or("The app didn’t start");
+    const MAX: usize = 160;
+    Some(match text.char_indices().nth(MAX) {
+        Some((cut, _)) => format!("{}…", text[..cut].trim_end()),
+        None => text.to_string(),
+    })
+}
+
 /// One pending update of `eep updates`.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -869,6 +1105,28 @@ pub async fn eep_list() -> Result<Vec<EepInstalled>, String> {
         return Ok(Vec::new());
     }
     Ok(installed_of(&run(&["list"]).await?))
+}
+
+/// Every app in Applications, eep's own and every one found on the
+/// computer, each with its card's icon: the Installed page. Read locally
+/// (one `eep list --all`, the cards, two pacman queries). Empty without eep
+/// (the page shows its lists instead); an Err when eep could not answer.
+#[tauri::command]
+pub async fn eep_apps() -> Result<Vec<EepCard>, String> {
+    let cards = read_cards(present().then_some(&[BIN][..])).await?;
+    Ok(with_origins(cards).await)
+}
+
+/// Start an installed app: `eep run <id>`, what its launcher entry runs —
+/// eep's own, or one it found (`sys-…`). Ok once it started (or after a
+/// moment's silence); eep's own words when it could not.
+#[tauri::command]
+pub async fn eep_start(id: String) -> Result<(), String> {
+    if !present() {
+        return Err(NOT_HERE.into());
+    }
+    check_id(&id)?;
+    start_as(&[BIN], &id, Duration::from_millis(1500)).await
 }
 
 #[tauri::command]
@@ -1564,6 +1822,230 @@ mod tests {
             d["sources"],
             json!({ "arch": false, "appimage": false, "nix": false })
         );
+    }
+
+    // ── every app in Applications ──
+
+    const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    const SVG_B64: &str = "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=";
+
+    #[test]
+    fn a_cards_icon_is_its_embedded_one() {
+        let card = |extra: &str| {
+            format!("eep = 0\nid = \"firefox\"\nname = \"Firefox\"\ninstalled = 2026-11-27T11:56:27Z\n{extra}")
+        };
+        assert_eq!(
+            icon_url_of(&card(&format!(
+                "icon_type = \"image/png\"\nicon_data = \"{PNG_B64}\"\n"
+            )))
+            .unwrap(),
+            format!("data:image/png;base64,{PNG_B64}")
+        );
+        assert_eq!(
+            icon_url_of(&card(&format!(
+                "icon_type = \"image/svg+xml\"\nicon_data = \"{SVG_B64}\"\n"
+            )))
+            .unwrap(),
+            format!("data:image/svg+xml;base64,{SVG_B64}")
+        );
+        // none, another type, not base64, too big, not a card at all
+        assert_eq!(icon_url_of(&card("")), None);
+        assert_eq!(
+            icon_url_of(&card(&format!(
+                "icon_type = \"image/x-xpm\"\nicon_data = \"{PNG_B64}\"\n"
+            ))),
+            None
+        );
+        assert_eq!(
+            icon_url_of(&card(
+                "icon_type = \"image/png\"\nicon_data = \"\\\" onerror=alert(1)\"\n"
+            )),
+            None
+        );
+        let huge = "A".repeat(ICON_B64_MAX + 4);
+        assert_eq!(
+            icon_url_of(&card(&format!(
+                "icon_type = \"image/png\"\nicon_data = \"{huge}\"\n"
+            ))),
+            None
+        );
+        assert_eq!(icon_url_of("not [ toml"), None);
+    }
+
+    /// A stand-in eep for `eep list --all` over these cards, in `dir`.
+    fn list_stand_in(dir: &Path, apps: &Value) -> String {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(
+            dir.join("list"),
+            json!({ "ok": true, "bad_cards": [], "apps": apps }).to_string(),
+        )
+        .unwrap();
+        let script = dir.join("eep");
+        std::fs::write(
+            &script,
+            format!(
+                "[ \"$*\" = 'list --all' ] && cat '{}/list'\n",
+                dir.display()
+            ),
+        )
+        .unwrap();
+        script.to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn every_card_with_the_icon_files_shows() {
+        let dir = std::env::temp_dir().join(format!("komble-eep-cards-{}", std::process::id()));
+        let apps = dir.join("Applications");
+        std::fs::create_dir_all(apps.join("Godot.eep")).unwrap();
+        // a card file
+        let firefox = apps.join("Firefox.eep");
+        std::fs::write(
+            &firefox,
+            format!("eep = 0\nid = \"firefox\"\nname = \"Firefox\"\nicon_type = \"image/png\"\nicon_data = \"{PNG_B64}\"\n"),
+        )
+        .unwrap();
+        // a folder card: its card.toml
+        let godot = apps.join("Godot.eep");
+        std::fs::write(
+            godot.join("card.toml"),
+            format!("eep = 0\nid = \"godot\"\nname = \"Godot\"\nsource = \"arch\"\nicon_type = \"image/svg+xml\"\nicon_data = \"{SVG_B64}\"\n"),
+        )
+        .unwrap();
+        // a found app without an icon, a card that is gone, one too big
+        let lstopo = apps.join("lstopo.eep");
+        std::fs::write(&lstopo, "eep = 0\nid = \"sys-lstopo\"\nname = \"lstopo\"\n").unwrap();
+        let big = apps.join("Big.eep");
+        std::fs::write(&big, "x".repeat(CARD_MAX as usize + 1)).unwrap();
+        let path = |p: &Path| p.to_string_lossy().into_owned();
+        let eep = list_stand_in(
+            &dir,
+            &json!([
+                { "id": "firefox", "name": "Firefox", "kind": "gui", "source": "nix",
+                  "version": "160.0.1", "card": path(&firefox), "present": true, "bundle": false },
+                { "id": "godot", "name": "Godot", "kind": "gui", "source": "arch", "package": "godot",
+                  "entry": "org.godotengine.Godot.desktop", "version": "4.7.2-2",
+                  "card": path(&godot), "present": true, "bundle": true },
+                { "id": "sys-lstopo", "name": "Hardware Locality lstopo", "kind": "gui",
+                  "source": "system", "from": "pacman", "package": "hwloc", "entry": "lstopo.desktop",
+                  "version": "2.16.0-1", "card": path(&lstopo), "present": true },
+                { "id": "sys-steam", "name": "Steam", "source": "system", "from": "pacman",
+                  "package": "steam", "card": path(&apps.join("Steam.eep")), "present": true },
+                { "id": "big", "name": "Big", "source": "nix", "card": path(&big) },
+                // a found app that has left the computer: its card is on its way out
+                { "id": "sys-gone", "name": "Gone", "source": "system", "from": "pacman",
+                  "card": path(&apps.join("Gone.eep")), "present": false },
+                // an eep app still coming in stays (it is one, just not ready)
+                { "id": "zed", "name": "Zed", "source": "nix", "card": "relative/Zed.eep", "present": false },
+                // no id, a flag for an id: not apps
+                { "name": "nameless" }, { "id": "--all" }
+            ]),
+        );
+        let cards = read_cards(Some(&["sh", &eep])).await.unwrap();
+        let ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["firefox", "godot", "sys-lstopo", "sys-steam", "big", "zed"]
+        );
+        assert_eq!(cards[0].icon, format!("data:image/png;base64,{PNG_B64}"));
+        assert_eq!(cards[0].card, path(&firefox));
+        assert_eq!(
+            cards[1].icon,
+            format!("data:image/svg+xml;base64,{SVG_B64}")
+        );
+        assert!(cards[1].bundle);
+        assert_eq!(cards[1].entry, "org.godotengine.Godot.desktop");
+        assert_eq!(cards[2].icon, "");
+        assert_eq!(cards[2].from, "pacman");
+        assert_eq!(cards[2].package, "hwloc");
+        // a card that cannot be read, or is too big: no icon, still the app
+        assert_eq!(cards[3].icon, "");
+        assert_eq!(cards[3].name, "Steam");
+        assert_eq!(cards[4].icon, "");
+        assert!(!cards[5].present);
+        assert_eq!(cards[5].icon, "");
+        // pacman's word is the command's to add, never eep's
+        assert!(cards.iter().all(|c| !c.with_ewe && !c.aur));
+
+        // cached by size and mtime: a card rewritten with a new icon is read again
+        std::fs::write(
+            &firefox,
+            format!("eep = 0\nid = \"firefox\"\nname = \"Firefox\"\nicon_type = \"image/svg+xml\"\nicon_data = \"{SVG_B64}\"\n"),
+        )
+        .unwrap();
+        let cards = read_cards(Some(&["sh", &eep])).await.unwrap();
+        assert!(cards[0].icon.starts_with("data:image/svg+xml;base64,"));
+
+        // eep says no: an error, not an empty Applications
+        std::fs::write(
+            dir.join("list"),
+            r#"{"ok":false,"error":"reading /Applications: Permission denied"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            read_cards(Some(&["sh", &eep])).await.unwrap_err(),
+            "reading /Applications: Permission denied"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn no_eep_no_cards() {
+        assert_eq!(read_cards(None).await.unwrap(), Vec::new());
+    }
+
+    #[tokio::test]
+    async fn starting_an_app_reads_eeps_first_word_only() {
+        let dir = std::env::temp_dir().join(format!("komble-eep-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        // what it was asked, and eep's refusal
+        let refuses = script(
+            "refuses",
+            &format!(
+                "echo \"$*\" > '{}/asked'\necho '{{\"error\":\"sys-x is not installed (no card in /Applications)\",\"ok\":false}}'\n",
+                dir.display()
+            ),
+        );
+        let wait = Duration::from_secs(5);
+        assert_eq!(
+            start_as(&["sh", &refuses], "sys-x", wait)
+                .await
+                .unwrap_err(),
+            "sys-x is not installed (no card in /Applications)"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("asked")).unwrap(),
+            "run sys-x\n"
+        );
+        // the app talks first, then keeps running and talking: started, at once
+        let chatty = script(
+            "chatty",
+            "echo 'Gtk-Message: Failed to load module'\nfor i in 1 2 3 4 5; do echo more; sleep 1; done\n",
+        );
+        let t = std::time::Instant::now();
+        assert!(start_as(&["sh", &chatty], "firefox", wait).await.is_ok());
+        assert!(t.elapsed() < Duration::from_secs(2));
+        // a quiet app: started, after the wait
+        let quiet = script("quiet", "sleep 3\n");
+        let t = std::time::Instant::now();
+        assert!(start_as(&["sh", &quiet], "zed", Duration::from_millis(300))
+            .await
+            .is_ok());
+        assert!(t.elapsed() < Duration::from_secs(2));
+        // an `ok: true` first line is no failure either
+        assert_eq!(start_failure("{\"ok\":true}"), None);
+        assert_eq!(start_failure(""), None);
+        assert_eq!(
+            start_failure("{\"ok\":false}").as_deref(),
+            Some("The app didn’t start")
+        );
+        let long = format!("{{\"ok\":false,\"error\":\"{}\"}}", "x".repeat(400));
+        assert_eq!(start_failure(&long).unwrap().chars().count(), 161);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

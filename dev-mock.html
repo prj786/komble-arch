@@ -34,6 +34,8 @@
        eepfail=install|update|remove    that eep command fails halfway ({"ok":false,…})
        eepdown                          eep can't read its app list (Discover › eep)
        eepnotready                      eep doctor says not ready (Settings › System)
+       nocards                          eep can't list Applications: Installed keeps its lists
+       eepfail=start                    starting an app from Installed fails with eep's words
      The theme replies are real `ewe-theme show` output, generated into
      .dev-mock/ (git-ignored) from an isolated XDG_CONFIG_HOME; without them
      the compiled tokens.css (Ewe Dark) stands. The eep replies are
@@ -41,7 +43,11 @@
      nixos-26.11pre1125864.2786a2a72088 (its catalog.json and icons/), in
      .dev-mock/eep/ with Firefox and LibreOffice one update behind; without
      them eep counts as not installed. The real app against the same data:
-     PATH="$PWD/.dev-mock/eep/bin:$PATH" npm run tauri dev (a stand-in eep). -->
+     PATH="$PWD/.dev-mock/eep/bin:$PATH" npm run tauri dev (a stand-in eep).
+     Installed's grid (eep_apps) is built below from the same state plus a
+     few apps eep "found"; their icons are .dev-mock/eep/icons/<name>, decoded
+     from a real machine's cards (`icon_data` of /Applications/*.eep) — a
+     missing one shows the app's initial. -->
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -201,7 +207,7 @@
       const emit = (event, payload) => (listeners[event] || []).forEach((h) => h({ event, id: 0, payload }));
       // install / update / remove: six pieces a second-ish per app, as the
       // backend reports Nix's fetch; ?eepfail=<verb> stops halfway with eep's error
-      const eepVerb = (verb, ids) =>
+      const eepVerbOwn = (verb, ids) =>
         eepLoad().then(
           () =>
             new Promise((resolve, reject) => {
@@ -230,6 +236,69 @@
               }, 250);
             })
         );
+      // eep remove of an app eep only found (`sys-…`: hidden) or of one the
+      // mock's catalog lacks: its card goes
+      const eepVerb = (verb, ids) =>
+        verb === "remove" && ids.every((id) => id.startsWith("sys-") || eepExtra.some((a) => a.id === id))
+          ? later(() => {
+              if (q.get("eepfail") === "remove") throw "taking eep's lock: Permission denied (os error 13)";
+              ids.forEach((id) => hidden.add(id));
+              return { download: 0, downloadFull: 0, seconds: 0.1, apps: ids.map((id) => ({ id, version: "" })) };
+            }, 500)
+          : eepVerbOwn(verb, ids);
+      // what Komble installed (registry), minus what was removed here
+      const gone = new Set();
+      const later = (f, ms = 700) =>
+        new Promise((resolve, reject) =>
+          setTimeout(() => {
+            try {
+              resolve(f());
+            } catch (e) {
+              reject(e);
+            }
+          }, ms)
+        );
+      const appimagesHere = () => [
+        ...(q.has("needs") ? [{ id: "stremio-enhanced", name: "Stremio Enhanced", version: "1.2.1", path: "~/.local/share/appimages/stremio-enhanced-1-2-1.AppImage", installedAt: 1763700000, iconUrl: "" }] : []),
+        { id: "obsidian", name: "Obsidian", version: "1.9.12", path: "~/.local/share/appimages/Obsidian.AppImage", installedAt: 1757900000, iconUrl: "" },
+        { id: "freetube", name: "FreeTube", version: "0.23.4", path: "~/.local/share/appimages/FreeTube.AppImage", installedAt: 1756900000, iconUrl: "" }
+      ].filter((a) => !gone.has(`ai:${a.id}`));
+      const trackedHere = () => [
+        { package: "gimp", version: "3.0.4-2", description: "GNU Image Manipulation Program", source: "repo", installedAt: 1757000000 },
+        { package: "zen-browser-bin", version: "1.15b-1", description: "Performance-oriented Firefox-based browser", source: "aur", installedAt: 1757500000 },
+        // no app of its own: Installed's "Other packages"
+        { package: "yt-dlp", version: "2026.11.20-1", description: "A feature-rich command-line audio/video downloader", source: "repo", installedAt: 1762000000 }
+      ].filter((d) => !gone.has(`pkg:${d.package}`));
+      // Installed's grid (eep.rs eep_apps): every card in Applications — eep's
+      // own installed apps, the AppImages and packages above as the cards eep
+      // found for them, ewe's own, and some found elsewhere. Hiding one (eep
+      // remove sys-…) takes its card away.
+      const hidden = new Set();
+      const ico = (f) => `/.dev-mock/eep/icons/${f}`;
+      const card = (id, name, extra = {}) => ({ id, name, kind: "gui", version: "", source: "system", from: "", package: "", entry: "", card: `/Applications/${name}.eep`, bundle: false, present: true, icon: "", withEwe: false, aur: false, ...extra });
+      const sys = (id, name, from, extra = {}) => card(`sys-${id}`, name, { from, entry: `${id}.desktop`, ...extra });
+      const eepExtra = [card("godot", "Godot", { source: "arch", package: "godot", entry: "org.godotengine.Godot.desktop", version: "4.7.2-2", bundle: true, icon: ico("godot.svg") })];
+      const mockCards = () => [
+        ...eepState.apps.filter((a) => a.installed != null).map((a) => card(a.id, a.name, { kind: a.kind, version: a.installed, source: "nix", icon: eepIcon(a) })),
+        ...eepExtra,
+        ...appimagesHere().map((a) => sys(`komble-${a.id}`, a.name, "appimage", { entry: `komble-${a.id}.desktop`, icon: a.id === "stremio-enhanced" ? ico("stremio.png") : "" })),
+        sys("gimp", "GNU Image Manipulation Program", "pacman", { package: "gimp", version: "3.0.4-2", icon: ico("gimp.svg") }),
+        sys("zen", "Zen Browser", "pacman", { package: "zen-browser-bin", version: "1.15b-1", aur: true, icon: ico("zen.svg") }),
+        sys("komble", "Komble", "pacman", { package: "komble-arch", version: "0.27.0beta-1", withEwe: true, icon: ico("komble.png") }),
+        sys("ewe-settings", "ewe Settings", "pacman", { package: "ewe-settings", withEwe: true, icon: ico("ewe-settings.png") }),
+        sys("io-github-prj786-ewe-sync", "ewe Sync", "pacman", { package: "ewe-sync", withEwe: true, icon: ico("ewe-sync.png") }),
+        sys("ewe-files-app", "ewe Files", "pacman", { package: "ewe-apps", withEwe: true, icon: ico("ewe-files.png") }),
+        sys("ewe-browser", "ewe Browser", "pacman", { package: "ewe-browser", icon: ico("ewe-browser.png") }),
+        sys("kitty", "kitty", "pacman", { package: "kitty", withEwe: true, icon: ico("kitty.svg") }),
+        sys("blueman-manager", "Bluetooth Manager", "pacman", { package: "blueman", withEwe: true, icon: ico("blueman.svg") }),
+        sys("steam", "Steam", "pacman", { package: "steam", version: "1.0.0.87-3", icon: ico("steam.svg") }),
+        sys("com-obsproject-studio", "OBS Studio", "pacman", { package: "obs-studio", icon: ico("obs.svg") }),
+        sys("slack", "Slack", "pacman", { package: "slack-desktop-wayland", aur: true, icon: ico("slack.svg") }),
+        sys("lstopo", "Hardware Locality lstopo", "pacman", { package: "hwloc" }),
+        sys("dota-2", "Dota 2", "steam", { icon: ico("dota2.png") }),
+        sys("com-anthropic-claude", "Claude", "local", { icon: ico("claude.png") }),
+        sys("word", "Word", "local", { icon: ico("word.svg") })
+      ].filter((c) => !hidden.has(c.id) && !gone.has(`pkg:${c.package}`));
       const mockTheme = () => json(`/.dev-mock/theme-${scheme}.json`);
       const waitForever = () => new Promise(() => {});
       window.__TAURI_INTERNALS__ = {
@@ -245,17 +314,14 @@
               return Promise.resolve({ fuse2: true, pkexec: true, pacman: true, helperInstalled: false, gnome: false, appindicatorOk: true, checkupdates: true });
             case "list_appimages":
               if (q.has("empty")) return Promise.resolve([]);
-              return Promise.resolve([
-                ...(q.has("needs") ? [{ id: "stremio-enhanced", name: "Stremio Enhanced", version: "1.2.1", path: "~/.local/share/appimages/stremio-enhanced-1-2-1.AppImage", installedAt: 1763700000, iconUrl: "" }] : []),
-                { id: "obsidian", name: "Obsidian", version: "1.9.12", path: "~/.local/share/appimages/Obsidian.AppImage", installedAt: 1757900000, iconUrl: "" },
-                { id: "freetube", name: "FreeTube", version: "0.23.4", path: "~/.local/share/appimages/FreeTube.AppImage", installedAt: 1756900000, iconUrl: "" }
-              ]);
+              return Promise.resolve(appimagesHere());
             case "list_tracked_packages":
               if (q.has("empty")) return Promise.resolve([]);
-              return Promise.resolve([
-                { package: "gimp", version: "3.0.4-2", description: "GNU Image Manipulation Program", source: "repo", installedAt: 1757000000 },
-                { package: "zen-browser-bin", version: "1.15b-1", description: "Performance-oriented Firefox-based browser", source: "aur", installedAt: 1757500000 }
-              ]);
+              return Promise.resolve(trackedHere());
+            case "remove_appimage":
+              return later(() => { gone.add(`ai:${args.id}`); return null; });
+            case "remove_package":
+              return later(() => { gone.add(`pkg:${args.package}`); return `removed ${args.package}`; });
             case "list_upgradable": return Promise.resolve(q.has("uptodate") ? [] : upgradable);
             case "check_appimage_updates":
               return Promise.resolve({ updates: q.has("uptodate") ? [] : [{ id: "obsidian", name: "Obsidian", current: "1.9.12", latest: "1.9.14" }], errors: [] });
@@ -362,6 +428,15 @@
                 () => eepState.apps.filter((a) => a.installed != null).map((a) => ({ id: a.id, name: a.name, kind: a.kind, version: a.installed })),
                 () => []
               );
+            case "eep_apps":
+              if (q.has("noeep") || q.has("empty")) return Promise.resolve([]);
+              if (q.has("nocards")) return Promise.reject("reading /Applications: Permission denied (os error 13)");
+              return eepLoad().then(mockCards, () => []);
+            case "eep_start":
+              return later(() => {
+                if (q.get("eepfail") === "start") throw `${args.id} is not installed (no card in /Applications)`;
+                return null;
+              }, 500);
             case "eep_updates":
               if (q.has("noeep")) return Promise.resolve({ available: false, count: 0, updates: [] });
               return eepLoad().then(
