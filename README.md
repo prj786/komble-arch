@@ -52,6 +52,26 @@ been run against a live pacman. Treat it as a working skeleton.
   and the update count is `eep updates --count`. Without eep none of it
   shows and nothing is spawned. Mock: `dev-mock.html` (`?noeep`,
   `?eepdown`, `?eepfail=install`).
+- **Installed** — every app on the computer, the way ewe Files shows
+  `/Applications`: a grid of icons with the name under each and one quiet
+  line (Comes with ewe, eep, AppImage, Repository, AUR, Steam, Added by
+  you…), sorted by name, with a search field. It is `eep list --all` — eep's
+  own apps and every app eep found (pacman's, AppImages, Steam games, the
+  person's own launcher entries) — each with the icon embedded in its card
+  (`icon_type` + `icon_data`; a folder card's `card.toml`), read by
+  `eep_apps` in `src-tauri/src/eep.rs`. A click starts the app (`eep run
+  <id>`, what its launcher entry runs; eep's own words when it can't). ⋯ and
+  a right-click offer Open and Remove, which takes two presses and goes the
+  way that app came: eep's own apps through `eep remove`, an AppImage
+  Komble installed through Komble, another package with pacman; a package
+  ewe depends on (or one of ewe's own) has no Remove, and an app eep only
+  found (Steam, an entry of your own) is **Hide** — `eep remove sys-…`
+  takes it out of the launcher, nothing is uninstalled. Packages Komble
+  installed that have no app of their own (libraries, command-line tools)
+  stay a list under the grid, "Other packages". Without eep, or when eep
+  can't list Applications, the page keeps its four lists (ewe apps, eep
+  apps, AppImages, packages). Mock: `dev-mock.html?pane=Installed`
+  (`&noeep`, `&nocards`, `&eepfail=start`).
 - **Updates** — repo, AUR, AppImage and eep updates in one view. The bar's
   update indicator is the desktop's own (it counts with `checkupdates`
   whether or not Komble runs); Komble pokes it after every transaction.

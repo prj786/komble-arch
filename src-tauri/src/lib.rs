@@ -347,6 +347,8 @@ pub fn run() {
             // eep apps (the `eep` CLI, when it is on PATH)
             eep::eep_available,
             eep::eep_list,
+            eep::eep_apps,
+            eep::eep_start,
             eep::eep_install,
             eep::eep_remove,
             eep::eep_update,

@@ -11,6 +11,7 @@ import {
   eepApps,
   eepInstalled,
   eepError,
+  eepCards,
   eepBusy,
   toast
 } from "./stores";
@@ -74,10 +75,27 @@ export async function refreshEep(refresh = false) {
   }
 }
 
+// every app in Applications for the Installed page: only the newest read
+// lands; a failed one is null (the page falls back to its lists)
+let cardsSeq = 0;
+export async function refreshCards() {
+  const n = ++cardsSeq;
+  let cards = null;
+  try {
+    cards = await api.eepApps();
+  } catch {
+    cards = null;
+  }
+  if (n === cardsSeq) eepCards.set(cards);
+}
+
+// "hide" is `eep remove` of an app eep only found on the computer (`sys-…`):
+// it leaves the launcher, nothing is uninstalled, no password
 const EEP_VERBS = {
   install: ["Installing", "Installed", api.eepInstall],
   update: ["Updating", "Updated", api.eepUpdate],
-  remove: ["Removing", "Removed", api.eepRemove]
+  remove: ["Removing", "Removed", api.eepRemove],
+  hide: ["Hiding", "Hid", api.eepRemove]
 };
 
 const setEepBusy = (keys, verb) =>
@@ -90,7 +108,7 @@ const setEepBusy = (keys, verb) =>
     return n;
   });
 
-/** Install, update or remove eep apps ([{eep, name}]): busy (eepBusy)
+/** Install, update, remove or hide eep apps ([{eep, name}]): busy (eepBusy)
  *  while eep runs, the toasts every source has, eep's own words on a
  *  failure. The password, when one is needed, is eep's own prompt.
  *  → true on success */
@@ -101,7 +119,7 @@ export async function eepRun(verb, apps) {
   setEepBusy(keys, verb);
   let ok = false;
   try {
-    toast(`${doing} ${what}. You may be asked for your password…`, "info");
+    toast(verb === "hide" ? `${doing} ${what}…` : `${doing} ${what}. You may be asked for your password…`, "info");
     const r = await call(apps.map((a) => a.eep));
     const size = verb !== "remove" && r && r.download > 0 ? ` (${formatBytes(r.download)} downloaded)` : "";
     toast(`${done} ${what}${size}`, "success");

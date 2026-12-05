@@ -19,6 +19,10 @@ export const eepOn = writable(false);
 export const eepApps = writable([]);
 export const eepInstalled = writable([]);
 export const eepError = writable("");
+/** Every app in Applications (`eep list --all`, eep.rs `eep_apps`): the
+ *  Installed page's grid. undefined = not read yet, null = eep could not
+ *  answer (the page shows its lists), [] without eep. */
+export const eepCards = writable(undefined);
 /** eep apps eep is working on, "eep:<id>" → install | update | remove —
  *  shared like busyPkgs, so a card, the app page and a row agree */
 export const eepBusy = writable({});

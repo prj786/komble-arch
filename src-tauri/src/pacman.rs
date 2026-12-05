@@ -256,6 +256,52 @@ pub(crate) async fn installed_version(pkg: &str) -> Option<String> {
     text.split_whitespace().nth(1).map(|s| s.to_string())
 }
 
+/// Where installed packages came from, for the Installed page's cards
+/// (eep.rs `eep_apps`): the `ewe` package's dependencies — they come with
+/// ewe, and pacman refuses to remove one while ewe is here — and the foreign
+/// packages (`-Qm`: the AUR, or a local build). Two local reads; empty sets
+/// when pacman cannot say.
+pub(crate) async fn origins() -> (HashSet<String>, HashSet<String>) {
+    let (qi, qm) = tokio::join!(
+        run_out("pacman", &["-Qi", "ewe"]),
+        run_out("pacman", &["-Qqm"])
+    );
+    let foreign = qm
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
+    (depends_of(&qi.unwrap_or_default()), foreign)
+}
+
+/// `pacman -Qi`'s "Depends On" (C locale), each name without its version
+/// (`eep>=0.5.0beta` → `eep`); "None" is none. A list pacman wrapped onto
+/// indented lines (on a terminal) is read whole.
+fn depends_of(qi: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut inside = false;
+    for line in qi.lines() {
+        let value = if let Some(rest) = line.strip_prefix("Depends On") {
+            inside = true;
+            rest.trim_start().strip_prefix(':').unwrap_or("")
+        } else if inside && line.starts_with(char::is_whitespace) {
+            line
+        } else {
+            inside = false;
+            continue;
+        };
+        for dep in value.split_whitespace() {
+            let name = dep.split(['<', '>', '=']).next().unwrap_or("");
+            if !name.is_empty() && name != "None" {
+                out.insert(name.to_string());
+            }
+        }
+    }
+    out
+}
+
 // ── the available-package index ─────────────────────────────────────────────
 struct Entry {
     name: String,
@@ -1244,6 +1290,33 @@ pub async fn restart_action(app: tauri::AppHandle, kind: String) -> Result<(), S
         _ => return Err(format!("unknown restart action {kind:?}")),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+
+    #[test]
+    fn what_comes_with_ewe_is_its_dependencies() {
+        let qi = "Name            : ewe\n\
+                  Version         : 0.54.0beta-1\n\
+                  Depends On      : komble-arch  ewe-settings  eep>=0.5.0beta  blueman\n\
+                  Optional Deps   : steam: gaming stack [installed]\n\
+                  Required By     : None\n";
+        let d = depends_of(qi);
+        assert_eq!(d.len(), 4);
+        assert!(d.contains("eep") && d.contains("blueman") && d.contains("komble-arch"));
+        assert!(!d.contains("steam"));
+        // wrapped onto indented lines (pacman on a terminal)
+        let wrapped = "Depends On      : kitty  micro\n                  qt6ct  zed<2\n\
+                       Optional Deps   : None\n";
+        let d = depends_of(wrapped);
+        assert_eq!(d.len(), 4);
+        assert!(d.contains("zed") && d.contains("qt6ct"));
+        // ewe not installed, or nothing it depends on
+        assert!(depends_of("").is_empty());
+        assert!(depends_of("Depends On      : None\n").is_empty());
+    }
 }
 
 #[cfg(test)]
