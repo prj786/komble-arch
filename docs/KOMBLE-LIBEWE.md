@@ -360,3 +360,53 @@ Then phase 3 (lead): merge, parity shots of every scene, review, measurements, P
   lint; 42 side-by-side pairs (old | new) in both themes, every one looked at: layout, words, sizes
   and tokens match within the "Known differences". Painted in 212 ms vs 1045 ms, 65 MB PSS vs
   339 MB, back to back ("Measured"). **Next**: the phase-2 slices; nothing is pushed or released.
+- 2026-12-06: **phase 2, installed + updates** (`komble/installed`): `model/installed.rs` +
+  `view/installed.rs` — the Applications grid (AppTile: no fill at rest, the hover fill, ⋯ while
+  pointed at, a click starts the app through `eep run`, "Opening…", the ⋯ / right-click menu held
+  in state with `menu_at`: Open, then Remove or Hide on two presses, armed 4 s, the menu kept open
+  on the armed item), what still needs something (needs.rs, the one-click fix), the search, the
+  other packages (two-press Remove), "Nothing installed yet", and without eep's cards the four
+  lists (InstalledLists); the lists read on open and again when `Store`'s installed sets move
+  (`installed::follow` after every reply). `model/updates.rs` + `view/updates.rs` — Refresh lists /
+  Check again / Update all, the restart alert, the ewe desktop group (its foot, "Update in a
+  terminal…", update.sh's log), AppImages, eep apps, the system packages, pacman-contrib, the
+  warnings; the check is one task; an update is a run of `Job`s one at a time (as the page awaited
+  them) ending in a check; the rail's count follows the check. 16 scenes (`installed`,
+  `-needs`, `-empty`, `-nocards`, `-menu`, `-menu-armed`, `-busy`, `-many` (322 tiles, scrolled to
+  the end), `toast-error`, `updates`, `-end`, `-uptodate`, `-checking`, `-nocontrib`, `-restart`,
+  `-busy`) + 4 narrow; 22 pairs beside 0.28.0 in both themes, all looked at. 10 unit + 28 UI tests
+  (`app/tests/installed.rs`), clippy, fmt, the token lint.
+  - **The ops calls** go through `app/src/ops_shim.rs` until the merge (each records itself for the
+    tests, toasts "not in this build" and sends its `then`); its doc maps every call onto ops' `Op`
+    (sent as `Op::Then(op, then)`). Ops has no op yet for the desktop's own steps
+    (`install_first_party`, `ewe_update` + "needs-terminal" → `updates::Msg::NeedsTerminal`,
+    `ewe_update_terminal`) nor `install_pacman_contrib`. State both slices keep: the restart
+    (`app.updates.restart` here, ops' `store.restart_need`), an AppImage being removed
+    (`installed.removing` / `store.removing`), the need being fixed (`installed.fixing` /
+    `store.fixing`) — keep ops', point the views at it.
+  - **Shared files touched**, each a contiguous hunk: `app.rs` (two fields, two `Message` arms,
+    `go()` opens the pages, the `Reply` arm adds `installed::follow`, the `Event` arm feeds
+    `Updates::event`, `UpdatesCount` adds `checked_extra()`, the scenes), `model/demo.rs`
+    (`no_cards`, `up_to_date`, `fail_start`; `?uptodate` leaves eep and the count at nothing),
+    `view/foryou.rs` (`group_head`, `well`, `group`, `note` are `pub(crate)`), `view/icon.rs`
+    (`app_icon_on`: a hovered tile's initial steps to `surface-pressed`), the module lists.
+  - **Still different**: names sort as a person reads them (case aside, numbers by value) — the
+    references were shot under `LANG=C.UTF-8`, where WebKit put every capital before "ewe";
+    every Komble toast is libewe's (no close button, `x-circle` for a failure; 0.28 had a close
+    button, `alert-circle` and the timer line) — one helper for the lead; the ⋯ menu opens at the
+    button's left (0.28: aligned at its end); the ⋯ shows on hover only, so the keyboard reaches no
+    tile menu; dates read in UTC (no zone database); the Checking… button keeps its look (busy, not
+    disabled).
+  - **Gotchas**: a virtual list cannot live inside a page that scrolls as a whole, so long lists
+    (the grid, the system packages) are blocks of rows behind iced's `sensor`
+    (`view::installed::windowed`): one row height, a block more than a screen away is a space as
+    tall as its rows, the first screen and a half always built (no empty first frame). A pointer
+    moving back a tile sends the next tile's enter before the last one's leave: a leave clears only
+    its own tile. A menu the app holds that must stay open after an item (the armed Remove)
+    ignores the `on_close` that follows the item's message (`keep_menu`). `Task::batch` of
+    ready answers has no order: the start's count can land after a check, so it adds what only
+    the check knows. A toast's `**bold**` spans are not `has_text`'s to find.
+  - **libewe, wanted**: a menu item's forced hover (the armed item); `MenuAt::Widget` aligned at
+    the widget's end; a focusable's focus as state or a message (focus-within: ⋯ and the Menu
+    key); a ghost button in the danger tone (built here, `view::installed::ghost_danger`); a
+    virtual section inside a scrolling page; `has_text` over rich text.
