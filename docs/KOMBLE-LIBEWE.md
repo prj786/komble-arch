@@ -1,0 +1,331 @@
+# Komble on libewe — the port (2026-12-06)
+
+Owner, 2026-12-06: "start doing same for sync and komble. same libewe builds".
+
+Komble (`komble`, package `komble-arch`) leaves Tauri + WebKitGTK + Svelte and becomes a native
+Rust app on **libewe** (ewe's iced 0.14 toolkit, `github.com/prj786/libewe`, RFC-014) — the way
+ewe Files was ported (`ewe-apps/docs/FILES-LIBEWE.md`, shipped in ewe-apps 0.8.0-beta). The Rust
+back end stays; the page (`src/App.svelte`, `src/lib/components/*.svelte`, `app.css`,
+`components.css`, `tokens.css`) becomes `view` + `update`.
+
+## The three rules of this port
+
+1. **The design does not change.** Same layout, sizes, spacing, colours (tokens), words, icons,
+   states, keys and behaviour as Komble 0.28.0-beta. The old page is the spec: `src/` at
+   `v0.28.0-beta` (= origin/main `b23a337`), its stylesheets and `curated.js`. English strings are
+   copied verbatim. Reference screenshots of 0.28.0 (dark + light, 1280×720, every page and state,
+   plus 700 and 560 px wide) are made from the dev mock (`scripts/mock-shots.sh`, "Shots" below);
+   compare the new app's shot of the same scene side by side (`scripts/side.py`) before calling a
+   part done. Every look is a libewe component or a class in `app/src/view/style.rs` built from
+   tokens — no raw colour, size or duration (house rule 8; `cargo ewe lint` is clean).
+2. **Faster and sturdier, measured.** No web view, no IPC, no JS. Nothing blocks the UI thread:
+   every back-end call is a `Task` (iced's tokio runtime: the network, pacman, eep, `ewe-conf`);
+   package searches wait as the page did and only the newest answer lands; the 10 000-app AM
+   catalog's grid is virtual (only the rows in view are built); app icons are fetched, decoded and
+   resized on workers into a cache bounded by bytes. Measured against the installed Tauri build
+   (`/usr/bin/komble`) back to back: "Measured" below.
+3. **Same contracts.** Binary `komble`, app id / `StartupWMClass` `komble`, the same desktop
+   entry, every launch flag, single instance, the same files on disk, the same polkit action and
+   helper, the same `ewe-conf` writes. Nothing in ewe, the shell or other apps changes. The
+   inventory is below; until the switch the new binary is `komble-next` so it never takes the
+   installed Komble's name.
+
+## The contract inventory (who calls Komble, what it reads and writes)
+
+Checked 2026-12-06 with `git grep komble` in ewe, ewe-apps, ewe-settings, ewe-sync, ewe-os,
+ewe-browser, ewe-companion, ewe-mobile, ewe-safe, eep, ewe-repo.
+
+**The binary and the window**
+
+| contract | who relies on it | the libewe app |
+|---|---|---|
+| `/usr/bin/komble` (package `komble-arch`) | ewe Settings (`addons.rs`, `language.rs`: checks the path exists), ewe Mobile (`adb.rs`), ewe's `warmup.sh` (pre-reads it), ewe's PKGBUILD depends, ewe-repo's publish | binary renamed `komble-next` → `komble` at the switch; PKGBUILD installs `target/release/komble` |
+| Wayland app id = `StartupWMClass` = `komble` | the shell: `Globals.focusAppWindow(["komble"])`, `focusWindowByClass("komble")`, `markLaunch("komble")` (Bar, AppStore, AppChooser, Shell, IpcHub), the dock pin `komble.desktop` (`pinned-apps.json.default`) | `App::ID` = `"komble"` at the switch (libewe sets the app id from it) |
+| desktop entry `komble.desktop`: `Exec=komble %F`, `Icon=komble`, `MimeType=` the three AppImage types | ewe-setup `_mime komble.desktop application/vnd.appimage …` (the default for AppImages) | unchanged file |
+| one instance: a second launch hands its argv to the first, which shows its window | every caller below (they never check whether Komble runs) | libewe's single instance (`App::activate`) |
+| quits when its window closes, unless a transaction is in flight (`util::Working`): the window goes, the process finishes the pacman run / build / download, and a second launch brings the window back | the bar's indicator assumes no resident Komble | phase 2 (ops): `Settings::exit_on_close = false` + `window_closed` keeps the process while `util::working()`; `activate` opens a main window when there is none |
+| no tray icon, no autostart; any autostart entry an old version made is removed (`plugin-autostart` `disable()`) | the bar's indicator is the shell's own | phase 2: remove `~/.config/autostart/Komble.desktop` once at start |
+| `--version` | nobody yet (the Tauri build had none) | new: libewe prints `{"ok":true,"name","product","version","toolkit"}` (house rule 5) |
+
+**Launch flags** (public API, house rule 4; parsing lives in `komble_core::launch` for both builds)
+
+| flag | page | callers |
+|---|---|---|
+| `komble` | Discover (For you while installer picks wait) | shell `openStore()`, ewe Files "Get apps…" (`misc::open_komble`), Shaun |
+| `--updates` | Updates | the bar's updates indicator (`Bar.qml`), Shaun |
+| `--settings` | Settings | Shaun |
+| `--addons`, `--plugins` | Plugins | `Shell.openStore("addons")`, ewe Settings `open_addons`, the Welcome screen, Shaun |
+| `--options=<id>`, `--options <id>` | Plugins with that plugin's sheet | ewe Settings ("Dock options"), Shaun |
+| `--search=<words>`, `--search <words>` | Discover, the box filled | the shell's AppChooser, the gnome-software stand-in (`/usr/local/bin/gnome-software`, ewe.install: GTK's "Find New Applications"), the file picker's "Find an app in Komble…" (RFC-011), ewe Settings (dictionaries), ewe Mobile, Shaun |
+| `--<anything else>` | ignored | `Shell.openStore(page)` forwards `--<page>` blindly |
+| `komble <file.AppImage>` / `file://…` | the install wizard | the desktop entry `%F` (double-click), ewe Files "Install with Komble" (`misc::komble_install`) |
+| `komble <file.pkg.tar.*>` | the AUR page's local-package installer | ewe Files |
+
+**Files on disk** (`komble_core::ctx::Dirs` keeps Tauri's folders: identifier `io.github.komble.arch`)
+
+| file | what |
+|---|---|
+| `$XDG_DATA_HOME/io.github.komble.arch/registry.json` (`appimages`), `packages.json` (`packages`) | Komble's registries; tauri-plugin-store's format, read and written by `komble_core::store` |
+| `…/settings.json` | the settings: `githubToken`, `appimageDir`, `notifyUpdates`, `advancedMode`, `hintShown`, `theme` |
+| `$XDG_CACHE_HOME/io.github.komble.arch/am-apps.json` (a day), `releases/` (6 h), `aur/<pkg>/`, `first-party/` | catalog, GitHub releases, AUR clones, first-party downloads |
+| `…/icons/` (new) | downloaded app icons (WebKit's HTTP cache did this before); `<hash>.miss` remembers a 404 for a day |
+| `~/.local/share/appimages/`, `.komble-run/<id>/`, `~/.local/share/applications/komble-<id>.desktop`, icons | AppImage installs (appimage.rs) |
+| `~/.config/ewe/ewe.conf` `[apps.installed]` | written only through `ewe-conf set --no-hooks apps.installed` (rule 1), read with `ewe-conf get` |
+| `$XDG_STATE_HOME/ewe/install-picks.json` | apps picked in the ewe installer (written by ewe-os' helper; Komble only removes entries) |
+| `src/lib/curated.js` | the curated "Popular" list; **ewe-os copies this exact file** (`installer/scripts/sync-curated.sh`), `scripts/check-curated.mjs` validates it, the libewe app reads it at build time (`include_str!` + JSON5). It must stay at this path through the switch (or ewe-os' script moves with it) |
+
+**Privilege, other programs, the desktop**
+
+- polkit action `io.github.komble.arch.helper` authorises `/usr/lib/komble/komble-helper` (verbs
+  `install-repo`, `install-file`, `remove`, `sysupgrade`, `sysupgrade-remove-conflicts`), run with
+  `pkexec`. Unchanged; the back end builds every argv.
+- `makepkg` as the user with `PACMAN_AUTH=pkexec`; `checkupdates` (never `pacman -Sy`); `expac`;
+  `pacman -Qq/-Si/-Qi`; `eep` (`available`, `list`, `add`, `remove`, `update`, `updates
+  --count`, `doctor`, `run`; `KOMBLE_EEP` names another); `ewe-plugin` (Plugins); `ewe-conf`
+  (`KOMBLE_EWE_CONF`); `ewe-theme show` (the Tauri page's theme — the libewe runtime reads
+  `theme-tokens.json`, the same generator's output, and follows it live).
+- The shell: `qs ipc call updates refresh` after every transaction (`de::poke_updates`) and
+  `updates working true|false` during one; never with the shell's runtime dir missing.
+- Notifications: "updates are ready" (`notify.rs`, `org.freedesktop.Notifications` over zbus)
+  from the 6-hourly check that runs while Komble runs (`notifyUpdates`), first 5 min after start.
+- ewe-repo publishes the `komble-arch` package from this repo's GitHub releases (PKGBUILD,
+  `release.yml`): the switch changes the build (cargo, no npm, no webkit2gtk/gtk3/appindicator
+  depends) but not the package name.
+- Dialogs the page owns: the conflict dialog (pacman's "remove Y?" → `system_upgrade_accept_removals`,
+  i.e. `--ask 4` in the helper), the restart-needed dialog (`restart_state` / `restart_action`,
+  "komble" = restart Komble itself — the core now answers `Ok(true)` and the app restarts), the
+  AppImage install wizard, drag and drop (an `.AppImage` → wizard, a `.pkg.tar.*` → AUR page,
+  anything else → the toast "Drop an .AppImage or a package file (.pkg.tar.zst) to install it.").
+
+## Layout
+
+```
+Cargo.toml          the native workspace: crates/komble-core + app (src-tauri excluded: its own
+                    lock and target, so the Tauri CLI, the PKGBUILD and CI are unchanged until the
+                    switch). [patch.crates-io] iced_tiny_skia = libewe's patched copy, same rev.
+crates/komble-core  komble-core: the back end, no UI toolkit. Moved out of src-tauri/src with
+                    git mv (tests with them): catalog, appimage, pacman, eep, first_party, plugins,
+                    de, picks, needs, registry, system, notify, util; new: ctx (folders + events),
+                    store (tauri-plugin-store's files), rt (a tokio runtime when the caller has
+                    none), launch (the flags, shared by both builds).
+src-tauri           the Tauri build until the switch: commands.rs wraps every core function under
+                    its old command name and parameters (the page invokes them); lib.rs manages
+                    the Ctx (Tauri's dirs, events → app.emit).
+app/                the libewe app: package and binary `komble-next` (App::ID "komble-next") until
+                    the switch, then `komble`. libewe pinned by rev 60830c325c3b… (both lines).
+scripts/            shot.sh, shots.sh, side.py (the new app), mock-shot.py, mock-shots.sh (the old
+                    page's reference shots), measure.sh (start-up + memory of either).
+```
+
+## What is new underneath
+
+- **The back end has no Tauri.** Every command that took `AppHandle` takes a `komble_core::Ctx`:
+  `Ctx::system(emit)` resolves the same XDG folders Tauri did for `io.github.komble.arch`; events
+  (`install-progress`, `install-log`, `eep-changed`, `ewe-update`) go to the callback. The Tauri
+  app forwards them with `app.emit`; the libewe app puts them on a channel that a subscription
+  turns into `Message::Event`.
+- **The stores without the plugin.** `komble_core::store` reads and writes the
+  tauri-plugin-store JSON files (pretty JSON object, one key per entry, written whole through a
+  temp file + rename). Both builds share `registry.json`, `packages.json` and `settings.json`.
+- **App icons natively** (`app/src/services/icons.rs`): https (the AM icon set, the curated
+  list), `data:` URLs (eep's icons, PNG or SVG), files (the demo); a download semaphore (6); decode
+  + Lanczos resize to the device pixels the card draws at, or resvg for SVG, on blocking workers;
+  the asks travel from the view through a channel (no message per frame); the in-memory cache is
+  bounded at 24 MB of pixels and never lets go of what the latest pass drew (ewe Files' lesson).
+- **The curated list is curated.js**, parsed as JSON5 at first use (`model/curated.rs`): one source
+  for the Tauri page, the libewe app and the ewe installer.
+
+## Phases
+
+| phase | what | who |
+|---|---|---|
+| 0 | this plan, the contract inventory, reference shots of 0.28.0 (both themes, every page and state, narrow), the measuring scripts, worktree `.wt/komble-libewe` (`feat/komble-libewe`) | agent (Opus), 2026-12-06 |
+| 1 | foundation: komble-core split (Tauri build still on top of it), the libewe app skeleton `komble-next` — window, rail, Discover (search, sources, categories/repositories, Popular, the virtual grid, skeleton, every empty/error state), For you (picks, banner, missing, installed, empty states), the app page (details, release, package info, needs, links), icons, live theme, single instance, launch flags, `--version`, `--shot=` scenes, tests | agent (Opus), 2026-12-06 |
+| 2 | in parallel on branches off phase 1 (the split is below, "Phase 2"): **ops** (installs, removals, updates, progress, the Working guard and window-close behaviour, toasts, the conflict and restart dialogs, notifications, shell pokes); **installed + updates**; **AUR + wizard + drops** (the PKGBUILD review, makepkg log, local packages, the AppImage wizard, drag and drop, `komble <file>`); **plugins + settings**; **words** (the catalogue: every string through `tr!`, English verbatim, Georgian drafts) | agents |
+| 3 | merge, review (read-only), parity shots of every scene in both themes beside 0.28.0, measurements, PKGBUILD (cargo, no npm/webkit), CI, docs, vault | lead |
+| 4 | the switch: src-tauri and the Svelte page removed (`src/lib/curated.js` stays), `app/` built as `komble` with App::ID `komble`, release — only when the owner says | lead |
+
+## Architecture (phase 1)
+
+### The module map (`app/src`)
+
+```
+main.rs              trace mark "main", tiny-skia unless ICED_BACKEND says otherwise, ewe::app::run
+lib.rs               the modules (no catalogue yet: phase 2 "words")
+app.rs               Komble (the App): Store, the page, Discover, For you, the app page (Detail),
+                     icons, toasts, the launch; Message + update; route(); load(); the Ops seam;
+                     shortcuts (Ctrl+1…7, Esc); subscriptions; --shot= scenes (scene_start, shot)
+model/
+  item.rs            Item: an app as every page knows it (kind AppImage | Pkg | Eep), built from
+                     a catalog entry, a search hit, an eep app, a curated app
+  store.rs           Store: the Svelte stores — catalog, eep, installed names, Komble's packages
+                     and AppImages, picks, busy sets, progress, the updates count; installed(),
+                     curated_installed(), twin() (eepTwins), live()
+  discover.rs        Discover: query, source, category, repository, the curated chip, the merged
+                     hits (eep, AppImages, packages), schedule() (the package search's pause and
+                     sequence), subtitle(), placeholder()
+  foryou.rs          For you: the manifest, missing/present, pick rows, the banner's words
+  search.rs          fuzzy.js (a substring beats a subsequence; the name weighs 4×)
+  curated.rs         curated.js as JSON5
+  format.rs          formatBytes, en-US counts, stripHtml
+  names.rs           names.js ("ewe + Word")
+  demo.rs            dev-mock.html's answers (shots, tests)
+services/
+  backend.rs         Backend::Real(Ctx) | Demo; one method per question, each a Task<Reply>
+  events.rs          the core's Emit → a channel → Message::Event
+  icons.rs           app icons: fetch / decode / resize on workers, bounded cache, disk cache
+  launch.rs          Args → Launch { route, open, shot, shot_width, shot_height }
+  trace.rs           start-up marks for perf (EWE_APPS_TRACE=1)
+view/
+  mod.rs             the window: app_shell(rail, page), the toaster, the app page over a scrim
+                     (modal_card); Layout (the window or --shot-width); glyph() (icons.js names)
+  rail.rs            Sidebar.svelte
+  discover.rs        Discover.svelte: header, toolbar (wraps like the CSS), Popular, the grid
+  foryou.rs          ForYou.svelte
+  detail.rs          AppDetail.svelte (+ AppNeeds)
+  card.rs            AppCard.svelte, CuratedCard.svelte, the skeleton card
+  icon.rs            AppIcon.svelte
+  placeholder.rs     the pages phase 2 ports: their header and "Not in this build yet"
+  style.rs           the looks app.css had and no card has (cards on surface-overlay, the tile)
+```
+
+### The Message tree
+
+```rust
+Message::Go(Page) | Shortcut(Page)   // the rail, Ctrl+1 … Ctrl+7
+Message::Discover(DiscoverMsg)       // Query, Source, Category, Repo, Curated, Refresh, Retry…, Search(seq)
+Message::ForYou(ForYouMsg)           // ReadAgain, DismissError
+Message::Open(Box<Item>) | CloseDetail | Escape | Disarm   // the app's page
+Message::Reply(Box<Reply>)           // the back end answered (services/backend.rs)
+Message::Event(Event)                // the back end spoke (install-progress, eep-changed …)
+Message::IconsWanted / Icon          // the icon cache
+Message::Ops(Op)                     // ---- the phase-2 seam: Install, Update, Remove, Review,
+                                     //      InstallPick, DismissPick, InstallMissing,
+                                     //      InstallManifest, FixNeed ----
+Message::Link(url) | Opened          // a homepage in the browser (ewe::desktop::open)
+Message::Activated(Launch)           // a second launch
+Message::Settings | Painted | Shot(ShotStep) | Rescaled | Toast
+```
+
+### How to…
+
+- **Ask the back end.** Add a method on `Backend` returning `Task<Reply>` (Real: `Task::perform`
+  over the core's async fn, or `ewe::desktop::blocking` for a sync one; Demo: the mock's answer
+  from `model/demo.rs`), a `Reply` variant, its arm in `Komble::reply`. Never call the core, the
+  disk or a process from `update`, `view` or `init`.
+- **Run an operation** (phase 2): `Op` is the seam. Install = the core's install fn in a Task with
+  the busy/progress state in `Store` (`busy_pkgs`, `eep_busy`, `progress` — the shared sets the
+  page had, so a card and the app page agree), toasts as `actions.js` words them, `refresh` after.
+  `install-progress` events update `Store.progress` (`Message::Event`).
+- **Add a page.** A `view/<page>.rs` with `view(app, layout)`, its state in `model/`, its
+  messages in an arm of `Message`, its `Page` already exists; replace its `placeholder` arm.
+- **Add a look.** A libewe component first; a Komble-only look is a `Button::custom` /
+  `Container::custom` in `view/style.rs` from `t.tokens()`. A pixel value a stylesheet stated is
+  token arithmetic (`7.0 * s.control_md`), never a literal.
+- **Test it.** `Komble::new(Backend::Demo(..), Launch::default()).with_demo_data()` builds the
+  window with every answer in and no task run; `test::app(&a, &core)` for clicks and `has_text`;
+  `a.shortcuts().dispatch(&key, mods, false)` for keys; `a.update(&core, msg)` for the rest.
+
+## Shots (the recipe)
+
+```sh
+S=<scratch folder>      # holds theme-dark/ theme-light/ (XDG_CONFIG_HOMEs) ref/ new/ side/ home/
+for v in dark light; do mkdir -p $S/theme-$v/quickshell
+  ../ewe/bin/ewe-theme build --conf /nonexistent --scheme ewe-$v \
+    --json $S/theme-$v/quickshell/theme-tokens.json --css /dev/null; done
+# the old page (Komble 0.28.0) from the dev mock in WebKitGTK, headless — see mock-shots.sh
+scripts/mock-shots.sh $S/ref
+# the new app: every --shot scene in both themes (the eep icons from the dev mock's folder)
+cargo build --profile fast -p komble-next
+KOMBLE_DEMO_ICONS=.dev-mock/eep/icons scripts/shots.sh target/fast/komble-next $S
+python3 -I scripts/side.py $S            # $S/side/<scene>-<theme>.png: old | new
+```
+
+`--shot=<scene>` runs the app on the dev mock's answers (`model/demo.rs`, the same data
+`dev-mock.html` gives the page) and sets the scene up the way `mock-shots.sh` clicks it, 600 ms
+after the start: `discover`, `discover-popular` (Code editors), `discover-search` (`editor`),
+`discover-loading`, `discover-empty` (`photoshop` in AppImages), `discover-empty-all` (`0`),
+`discover-repos`, `discover-aur`, `discover-eep`, `discover-eepdown`, `discover-noeep`, `detail`
+(the first card), `detail-repo`, `detail-needs` (Stremio Enhanced), `foryou`, `foryou-picks`,
+`foryou-picks-nomanifest`, `foryou-empty`; `narrow-700-<scene>` / `narrow-560-<scene>` lay the
+root out at that width (`--shot-width`) inside cage's 1280 px output and side.py crops them.
+`scripts/shot.sh` gives every run a throwaway `HOME` with `XDG_DATA_HOME`, `XDG_CACHE_HOME`,
+`XDG_STATE_HOME` under it, a private bus (`dbus-run-session`) and a short runtime dir in headless
+cage — nothing reaches the owner's screen, config or session.
+
+## Measured
+
+(Filled in below as phase 1 closes — "Status".)
+
+## Known differences from 0.28.0 (phase 1)
+
+The app's doing, to settle in phase 2/3:
+
+- Text sits 1–2 px higher in iced than in WebKit at the same line height (titles, card names); the
+  Segmented control's items are ~1 px narrower each (text metrics), so the search field is ~7 px
+  wider at 1280 px.
+- The pages phase 2 ports show their header and "Not in this build yet".
+- The app page's screenshots strip (`item.screenshots`) is not drawn: the AM catalog has none
+  today; phase 2 can draw it with the icon service at `3 × control-2xl` tall.
+- Strings are in code, not a Fluent catalogue (phase 2 "words"); Komble had no Georgian.
+
+## Gotchas met in phase 1
+
+- **A strut is a child, so it takes a spacing slot.** `row![space().height(32), lead, …].spacing(12)`
+  puts 12 px after the invisible strut; libewe's list row nests the content in its own row
+  (`row![strut, inner]` with no spacing). Same for a group header's `control-sm` minimum.
+- **CSS is border-box, iced's padding is inside the border.** The App card's 12 px padding is
+  13 px from the edge in the page (1 px border + 12); a list well's 4 px is 5. Add
+  `t.shape.border_1` to the padding or the content sits 1 px off and the card is 2 px too tall
+  inside.
+- **The eep source exists only once eep answered.** `Discover::refresh` drops a source the store
+  does not offer (the page's `$: if (source === "eep" && !$eepOn) source = "all"`), so a launch or
+  a scene that wants the eep source must set it after the eep reply.
+- **`ewe::typography::overline` upper-cases.** Komble's group headings and the rail's headings are
+  sentence case ("an overline: spaced letters, never uppercased (Georgian)"): use
+  `styled(Type::Overline, …)`.
+- **Inside the pane Komble's cards sit on `surface-overlay`** (`.ewe-appwin__pane .ewe-appcard`);
+  libewe's `Button::Card` is `surface-raised`, the pane's own fill — `style::card()`.
+
+## libewe: gaps met (no libewe change was needed for phase 1)
+
+- `modal` takes only libewe's own `Dialog` card; the app page is a custom card (icon, meta,
+  actions over a line, a scrolling body), so the app builds the same layer from `stack` +
+  `opaque` + a scrim `mouse_area` + `focus::scope` (`view::modal_card`), Esc through the shortcut
+  map. Candidate libewe API: `modal_with(base, Option<Element>, on_close)` with the Layer's Esc /
+  outside-click / focus semantics.
+- `app_card` follows the App card's newer states (Open / Update / Remove, size in the meta);
+  Komble's are "Installed" badge, "Review…" for the AUR, eep "Update", "Unavailable", the
+  progress label's words, the card filling its grid cell. Built app-side from libewe parts
+  (`view/card.rs`); candidate: `app_card(..).width(Fill)` + a footer override.
+- `side_nav`'s count badge is neutral and has no collapsed dot; Komble's is the solid accent badge
+  with a dot on the icon below 720 px. Built app-side (`view/rail.rs`) from `Button::Nav`,
+  `focusable`, `badge(..).tone(Accent).solid()`, `badge_dot(..).ring()`.
+- `empty_state` takes a glyph name only; the "Searching…" state has a spinner in the disc (built
+  app-side).
+- `list_in` pads 4 px inside the border (CSS: 1 + 4) and has no row gap (CSS: 2 px); For you builds
+  its well (`view/foryou.rs` `well`).
+
+## Phase 2: the split
+
+Each slice on its own branch off `feat/komble-libewe`, touching its own files; `app.rs` gets one
+arm each (the seams are in: `Message::Ops`, `Page::*`, `Reply`, `Store`).
+
+| slice | files | what |
+|---|---|---|
+| **ops** | `app/src/ops.rs` (new), `app.rs` (the `Op` arm, `Event`), `model/store.rs`, `view/card.rs` + `detail.rs` (progress states already drawn) | installs/updates/removals for every source through the core (repo, first-party, AUR hand-off, AppImage, eep), busy + progress, the toasts of `actions.js`/AppCard, refresh after; `install-progress`/`eep-changed`; the Working guard + window close (exit_on_close off, `activate` reopens), the 6-hourly update check + notification, the shell pokes; the conflict dialog and the restart-needed dialog (`restart_action` → re-exec); remove's two-step arm already in |
+| **installed + updates** | `view/installed.rs`, `view/updates.rs`, `model/installed.rs`, `model/updates.rs` | Installed.svelte (the Applications grid with AppTile + its menu, the lists fallback, needs), InstalledLists.svelte, Updates.svelte (system upgrade, AUR rebuilds, AppImages, eep, ewe itself, first-party) |
+| **aur + wizard + drops** | `view/aur.rs`, `view/wizard.rs`, `services/drop.rs` | AurInstall.svelte (search, the PKGBUILD review gate, .SRCINFO keys, the build log, the review queue, local package files), InstallWizard.svelte, drag and drop over the window (`drag_area().on_drop_files`), `komble <file>` (`Launch.open`) |
+| **plugins + settings** | `view/plugins.rs`, `view/plugin_sheet.rs`, `view/settings.rs`, `model/plugins.rs`, `model/settings.rs` | Plugins.svelte + PluginRow + PluginSheet (`--options=<id>` opens its sheet), Settings.svelte (writes settings.json through `komble_core::store`, system checks, eep doctor, the manifest copy) |
+| **words** | `app/i18n/en/komble.ftl`, `ka/`, `lib.rs`, every `view/*.rs` | every string through `tr!` (English verbatim, Georgian drafts marked `# TODO: native review`), the catalogue test |
+
+Then phase 3 (lead): merge, parity shots of every scene, review, measurements, PKGBUILD + CI.
+
+## Status
+
+- 2026-12-06: **phase 0 + 1** on `feat/komble-libewe`: the plan and inventory; reference shots of
+  0.28.0 from the dev mock (both themes, every page and state, 700/560 px) and the measuring
+  scripts; `komble-core` (80 tests: the moved ones + ctx, store, rt, launch) with the Tauri build
+  on top of it (clippy clean); `komble-next` — window, rail, Discover, For you, the app page,
+  icons, launch flags, `--shot=` scenes — 26 unit + 11 UI tests, clippy `-D warnings`, fmt, the
+  token lint; side-by-side shots in both themes. Measurements: "Measured".

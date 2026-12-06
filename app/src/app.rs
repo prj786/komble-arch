@@ -136,6 +136,8 @@ pub enum Message {
     Painted,
     Shot(ShotStep),
     Rescaled(f32),
+    /// The window got the keyboard: For you reads its file again.
+    Focused,
     Escape,
     Shortcut(Page),
 }
@@ -188,7 +190,9 @@ impl Komble {
     /// The app with a back end and nothing read yet (tests and `init`).
     pub fn new(backend: Backend, launch: Launch) -> Komble {
         let cache = match &backend {
-            Backend::Real(ctx) => ctx.cache_dir().ok(),
+            // the folder only (made by the icon worker when it first writes):
+            // nothing on the UI thread touches the disk
+            Backend::Real(ctx) => Some(ctx.dirs().cache.clone()),
             Backend::Demo(_) => std::env::var_os("KOMBLE_ICON_CACHE").map(std::path::PathBuf::from),
         };
         Komble {
@@ -787,6 +791,10 @@ impl App for Komble {
                 self.scale = s;
                 Task::none()
             }
+            Message::Focused if self.page == Page::ForYou && self.foryou.busy.is_empty() => {
+                self.read_for_you()
+            }
+            Message::Focused => Task::none(),
             Message::Escape => {
                 self.detail = None;
                 Task::none()
@@ -826,9 +834,18 @@ impl App for Komble {
             self.toasts.subscription().map(Message::Toast),
             window::events().filter_map(|(_, e)| match e {
                 window::Event::Rescaled(f) => Some(Message::Rescaled(f)),
+                window::Event::Focused => Some(Message::Focused),
                 _ => None,
             }),
         ];
+        if self.page == Page::ForYou && self.foryou.busy.is_empty() {
+            // For you reads the file again once a minute while it is open
+            // (a restore in ewe Sync shows up by itself), and on focus
+            subs.push(
+                ewe::iced::time::every(Duration::from_secs(60))
+                    .map(|_| Message::ForYou(ForYouMsg::ReadAgain)),
+            );
+        }
         if self.paint_pending {
             // one frame after the catalog is in: the mark that says "painted"
             subs.push(window::frames().map(|_| Message::Painted));
