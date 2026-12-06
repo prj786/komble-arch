@@ -526,8 +526,8 @@ fn tile<'a>(app: &'a Komble, t: &Tile, width: f32) -> Element<'a, Message> {
         );
     }
     let mut area = mouse_area(layers)
-        .on_enter(wrap(M::Hover(Some(t.key.clone()))))
-        .on_exit(wrap(M::Hover(None)));
+        .on_enter(wrap(M::Hover(t.key.clone(), true)))
+        .on_exit(wrap(M::Hover(t.key.clone(), false)));
     if menu_ok && !t.locked {
         area = area.on_right_press(wrap(M::Menu(t.key.clone(), false)));
     }

@@ -14,7 +14,7 @@ use komble::app::{Komble, Message};
 use komble::model::Page;
 use komble::model::demo::Demo;
 use komble::model::installed::{self, Msg as IM};
-use komble::model::updates::{self, Msg as UM, Restart};
+use komble::model::updates::{self, After, Msg as UM, Restart};
 use komble::ops_shim;
 use komble::services::backend::Backend;
 use komble::services::events::Event;
@@ -425,14 +425,14 @@ fn update_all_runs_one_step_at_a_time_then_checks() {
     assert!(a.updates.updating_all);
     assert!(test::app(&a, &core).has_text("Updating…"));
     assert_eq!(ops_shim::calls(), ["update_appimage obsidian"]);
-    let _ = a.update(&core, Message::Updates(UM::Next));
+    let _ = a.update(&core, Message::Updates(UM::After(After::Next)));
     assert_eq!(ops_shim::calls(), ["eep Update firefox,libreoffice"]);
     assert!(a.updates.eep_working);
-    let _ = a.update(&core, Message::Updates(UM::Next));
+    let _ = a.update(&core, Message::Updates(UM::After(After::Next)));
     assert_eq!(ops_shim::calls(), ["upgrade_system repo=true aur=true"]);
-    let _ = a.update(&core, Message::Updates(UM::Next));
+    let _ = a.update(&core, Message::Updates(UM::After(After::Next)));
     assert!(a.updates.checking, "then a check");
-    let _ = a.update(&core, Message::Updates(UM::Next));
+    let _ = a.update(&core, Message::Updates(UM::After(After::Next)));
     assert!(!a.updates.busy_any() || a.updates.checking);
     assert!(!a.updates.updating_all && !a.updates.working && !a.updates.eep_working);
     assert!(ops_shim::calls().is_empty(), "each step once");
@@ -643,7 +643,7 @@ fn refresh_lists_then_checks() {
     assert!(a.updates.working);
     let _ = a.update(&core, Message::Updates(UM::Refreshed(Ok(String::new()))));
     assert!(test::app(&a, &core).has_text("Refreshed the package lists"));
-    let _ = a.update(&core, Message::Updates(UM::Next));
+    let _ = a.update(&core, Message::Updates(UM::After(After::Next)));
     assert!(a.updates.checking);
 }
 
@@ -678,4 +678,18 @@ fn a_long_grid_is_built_only_near_the_view() {
     assert!(test::app(&a, &core).has_text("Zz app 299"));
     let _ = a.update(&core, Message::Installed(IM::Block(last, false)));
     assert!(!test::app(&a, &core).has_text("Zz app 299"));
+}
+
+#[test]
+fn the_pointer_moving_back_a_tile_keeps_its_more_button() {
+    let _pin = test::dark();
+    let (mut a, core) = (app(Demo::default(), Page::Installed), core());
+    let (x, y) = (tile_key(&a, "Claude"), tile_key(&a, "Dota 2"));
+    // from Dota 2 back to Claude: Claude's enter can come before Dota 2's leave
+    let _ = a.update(&core, Message::Installed(IM::Hover(y.clone(), true)));
+    let _ = a.update(&core, Message::Installed(IM::Hover(x.clone(), true)));
+    let _ = a.update(&core, Message::Installed(IM::Hover(y, false)));
+    assert_eq!(a.installed.hovered.as_deref(), Some(x.as_str()));
+    let _ = a.update(&core, Message::Installed(IM::Hover(x, false)));
+    assert!(a.installed.hovered.is_none());
 }

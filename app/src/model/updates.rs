@@ -130,6 +130,20 @@ pub struct DesktopRow {
     pub note: String,
 }
 
+/// What follows an operation the ops slice ran: the message it sends when
+/// the operation is over, whatever came of it (ops' `Op::Then`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum After {
+    /// An AppImage updated: the registry read again (`next`: a run goes on).
+    AppImage { next: bool },
+    /// eep updated: its pending list read again.
+    Eep { next: bool },
+    /// pacman-contrib installed: is checkupdates there now.
+    Contrib,
+    /// The run's next step.
+    Next,
+}
+
 /// One step of an update run, in the order the page awaited them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Job {
@@ -208,8 +222,6 @@ pub enum Msg {
     InstallContrib,
     /// The restart alert's button.
     Restart,
-    /// The run's next step.
-    Next,
     /// eep's pending updates read again (no server check).
     EepRead(Vec<EepUpdate>),
     /// The AppImage registry read again after an update: id → version.
@@ -219,8 +231,10 @@ pub enum Msg {
     /// The desktop update said it needs sudo in a terminal (the ops slice
     /// sends this when `ewe_update` answers "needs-terminal").
     NeedsTerminal,
-    /// pacman-contrib is (or is not) there now.
+    /// pacman-contrib is (or is not) there now (the run goes on).
     Contrib(Option<bool>),
+    /// An operation the ops slice ran is over (its `then`).
+    After(After),
     /// A block of a long list came near the view (`true`) or left it.
     Block(usize, bool),
 }
@@ -632,10 +646,15 @@ fn next(app: &mut Komble) -> Task<Message> {
         u.fixing_contrib = false;
         return Task::none();
     };
-    let then = Task::done(wrap(Msg::Next));
-    let step = match job {
-        Job::AppImage(u) => ops::update_appimage(app, u.id, u.name, u.latest)
-            .chain(versions_task(&app.backend).map(|v| wrap(Msg::AppImageVersions(v)))),
+    let after = |a: After| Some(wrap(Msg::After(a)));
+    match job {
+        Job::AppImage(u) => ops::update_appimage(
+            app,
+            u.id,
+            u.name,
+            u.latest,
+            after(After::AppImage { next: true }),
+        ),
         Job::EepAll => {
             app.updates.eep_working = true;
             let list: Vec<(String, String)> = app
@@ -645,38 +664,42 @@ fn next(app: &mut Komble) -> Task<Message> {
                 .iter()
                 .map(|u| (u.id.clone(), u.name.clone()))
                 .collect();
-            ops::eep(app, ops::EepVerb::Update, list)
-                .chain(eep_task(&app.backend).map(|l| wrap(Msg::EepRead(l))))
+            ops::eep(
+                app,
+                ops::EepVerb::Update,
+                list,
+                after(After::Eep { next: true }),
+            )
         }
         Job::FirstParty { pkg, latest } => {
             app.updates.ewe_working = true;
-            ops::install_first_party(app, pkg, latest)
+            ops::install_first_party(app, pkg, latest, after(After::Next))
         }
         Job::Ewe => {
             app.updates.ewe_working = true;
             app.updates.ewe_log.clear();
-            ops::update_ewe(app)
+            ops::update_ewe(app, after(After::Next))
         }
         Job::System { repo, aur } => {
             app.updates.working = true;
-            ops::upgrade_system(app, repo, aur)
+            ops::upgrade_system(app, repo, aur, after(After::Next))
         }
         Job::RefreshLists => {
             app.updates.working = true;
-            match &app.backend {
+            let t = match &app.backend {
                 Backend::Real(_) => {
                     Task::perform(pacman::refresh_lists(), |r| wrap(Msg::Refreshed(r)))
                 }
                 Backend::Demo(_) => Task::done(wrap(Msg::Refreshed(Ok(String::new())))),
-            }
+            };
+            t.chain(Task::done(wrap(Msg::After(After::Next))))
         }
         Job::Contrib => {
             app.updates.fixing_contrib = true;
-            ops::install_pacman_contrib(app).chain(contrib_task(app).map(|c| wrap(Msg::Contrib(c))))
+            ops::install_pacman_contrib(app, after(After::Contrib))
         }
-        Job::Check => check(app),
-    };
-    step.chain(then)
+        Job::Check => check(app).chain(Task::done(wrap(Msg::After(After::Next)))),
+    }
 }
 
 /// The system upgrade's two halves, as the list has them.
@@ -786,7 +809,7 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             jobs.push(Job::Check);
             run(app, jobs)
         }
-        Msg::UpdateInTerminal => ops::update_ewe_in_terminal(app),
+        Msg::UpdateInTerminal => ops::update_ewe_in_terminal(app, None),
         Msg::UpdateSystem => {
             if app.updates.busy_any() {
                 return Task::none();
@@ -808,8 +831,12 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             let Some(u) = app.updates.info.eep.iter().find(|u| u.id == id).cloned() else {
                 return Task::none();
             };
-            ops::eep(app, ops::EepVerb::Update, vec![(u.id, u.name)])
-                .chain(eep_task(&app.backend).map(|l| wrap(Msg::EepRead(l))))
+            ops::eep(
+                app,
+                ops::EepVerb::Update,
+                vec![(u.id, u.name)],
+                Some(wrap(Msg::After(After::Eep { next: false }))),
+            )
         }
         Msg::UpdateAppImage(id) => {
             let Some(u) = app
@@ -822,8 +849,13 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             else {
                 return Task::none();
             };
-            ops::update_appimage(app, u.id, u.name, u.latest)
-                .chain(versions_task(&app.backend).map(|v| wrap(Msg::AppImageVersions(v))))
+            ops::update_appimage(
+                app,
+                u.id,
+                u.name,
+                u.latest,
+                Some(wrap(Msg::After(After::AppImage { next: false }))),
+            )
         }
         Msg::InstallContrib => {
             if app.updates.fixing_contrib {
@@ -838,9 +870,8 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             if r.level == "shell" {
                 app.updates.restart = None;
             }
-            ops::restart(app, r.level)
+            ops::restart(app, r.level, None)
         }
-        Msg::Next => next(app),
         Msg::EepRead(l) => {
             app.updates.info.eep = l;
             app.store.updates_count = app.updates.count();
@@ -878,8 +909,20 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
                 // not there: nothing new to check
                 app.updates.queue.retain(|j| *j != Job::Check);
             }
-            Task::none()
+            next(app)
         }
+        Msg::After(a) => match a {
+            After::AppImage { next: go } => {
+                let read = versions_task(&app.backend).map(|v| wrap(Msg::AppImageVersions(v)));
+                Task::batch([read, if go { next(app) } else { Task::none() }])
+            }
+            After::Eep { next: go } => {
+                let read = eep_task(&app.backend).map(|l| wrap(Msg::EepRead(l)));
+                Task::batch([read, if go { next(app) } else { Task::none() }])
+            }
+            After::Contrib => contrib_task(app).map(|c| wrap(Msg::Contrib(c))),
+            After::Next => next(app),
+        },
     }
 }
 

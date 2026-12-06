@@ -243,7 +243,9 @@ pub enum Msg {
     Open(String),
     /// `eep run` answered (`Err`: eep's words).
     Started(String, Result<(), String>),
-    Hover(Option<String>),
+    /// The pointer came over a tile (`true`) or left it: a leave clears only
+    /// its own tile (the next tile's enter may come first).
+    Hover(String, bool),
     /// The tile menu: a right click (`false`) or the ⋯ button (`true`).
     Menu(String, bool),
     MenuClosed,
@@ -809,12 +811,12 @@ fn arm_timer(app: &mut Komble) -> Task<Message> {
 /// tile "Removing…" until the operation ends).
 fn take_away(app: &mut Komble, what: TakeAway) -> Task<Message> {
     match what {
-        TakeAway::Eep { id, name } => ops::eep(app, ops::EepVerb::Remove, vec![(id, name)]),
-        TakeAway::Hide { id, name } => ops::eep(app, ops::EepVerb::Hide, vec![(id, name)]),
-        TakeAway::Package { pkg, name } => ops::remove_package(app, pkg, name),
+        TakeAway::Eep { id, name } => ops::eep(app, ops::EepVerb::Remove, vec![(id, name)], None),
+        TakeAway::Hide { id, name } => ops::eep(app, ops::EepVerb::Hide, vec![(id, name)], None),
+        TakeAway::Package { pkg, name } => ops::remove_package(app, pkg, name, None),
         TakeAway::AppImage { id, name } => {
             app.installed.removing.insert(id.clone());
-            ops::remove_appimage(app, id.clone(), name).chain(Task::done(wrap(Msg::Removed(id))))
+            ops::remove_appimage(app, id.clone(), name, Some(wrap(Msg::Removed(id))))
         }
     }
 }
@@ -844,7 +846,8 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
         }
         Msg::Open(key) => {
             let i = &app.installed;
-            if i.opening.is_some() {
+            // AppTile's `starting`: a tile already starting waits
+            if i.opening.as_deref() == Some(key.as_str()) {
                 return Task::none();
             }
             let tiles = i.tiles(app);
@@ -870,8 +873,13 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             }
             Task::none()
         }
-        Msg::Hover(k) => {
-            app.installed.hovered = k;
+        Msg::Hover(key, over) => {
+            let h = &mut app.installed.hovered;
+            if over {
+                *h = Some(key);
+            } else if h.as_deref() == Some(key.as_str()) {
+                *h = None;
+            }
             Task::none()
         }
         Msg::Menu(key, from_more) => {
@@ -963,7 +971,15 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
                 return Task::none();
             }
             app.installed.fixing = Some(need.clone());
-            ops::fix_need(app, need, name).chain(Task::done(wrap(Msg::Fixed)))
+            // what needs.rs knows the app by (read again after)
+            let key = app
+                .installed
+                .needs
+                .iter()
+                .find(|(_, list)| list.iter().any(|n| n.id == need))
+                .map(|(k, _)| k.clone())
+                .unwrap_or_default();
+            ops::fix_need(app, need, name, key, Some(wrap(Msg::Fixed)))
         }
         Msg::Block(b, near) => {
             let blocks = &mut app.installed.blocks;
