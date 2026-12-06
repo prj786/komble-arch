@@ -689,10 +689,14 @@ same package (`komble-arch`), with the same contracts (the inventory above). In 
 1. libewe main gets the menu-row centring fix this build takes from `.wt/libewe-fix`
    (`.cargo/config.toml`, local only, never committed); `app/Cargo.toml` (both lines) and the
    workspace `[patch.crates-io] iced_tiny_skia` move to that rev, `Cargo.lock` with them.
-2. A real pass on a throwaway VM (`ewe-os/run-iso.sh`): an install from each source, a removal,
-   Update all with a real `-Syu` (the conflict dialog, the restart dialog, "Relaunch Komble"),
-   an AUR build, a dropped AppImage, a plugin install, the window closed mid-transaction and a
-   second launch. Nothing of that has run against the real back end yet.
+2. ~~A real pass on a throwaway VM~~ **done 2026-12-06** (Status): everything passed against the
+   real back end but a dropped AppImage (only `komble <file>` ran) and `registry.json` (with eep
+   present no AppImage goes there). Merge `komble/vm-fixes` into the switch branch.
+2a. **ewe must depend on `fakeroot`** (and the ISO's `packages/common.list` list it):
+   `checkupdates` aborts without it, so on an install without base-devel Komble's Updates, the
+   bar's count (`updates-check.sh`) and the Welcome screen say "up to date" with updates pending.
+   Komble's PKGBUILD has it since `komble/vm-fixes`; ewe's does not yet.
+2b. On the VM after the switch: a fresh install's Updates shows a non-zero count.
 3. Optional first: the "words" slice (Fluent catalogue, Georgian drafts).
 
 **The package** (`PKGBUILD`)
@@ -758,6 +762,23 @@ change.
 
 ## Status
 
+- 2026-12-06: **the VM pass** (the owner: "do the komble vm pass"), an overlay of the installed
+  ewe-os 0.18 disk (`~/vm/komble-pass/`, screens and logs there): Discover/search/Installed on
+  real data; Update all with a real `-Syu` of 60 packages (linux 7.3.7, ewe 0.55, komble-arch
+  0.28); the conflict dialog and its `--ask 4` rerun (contrived test packages); the restart
+  dialog → reboot; Relaunch Komble; the window closed mid-upgrade (the process stays, then
+  exits); a second launch while running (a new window on "Updating…"); polkit through the
+  shell's agent; repo, AUR (pfetch), catalogue AppImage (qView via eep), eep (duf) and plugin
+  (Insomnia) install and remove; `komble <file.AppImage>` to the running instance → the wizard;
+  the Tauri 0.28 reads the `packages.json` komble-next wrote. Five bugs, four fixed on
+  `komble/vm-fixes` (`.wt/komble-vm`, local): `8c41d5d` the updates check needs `fakeroot`
+  (PKGBUILD: `pacman-contrib`, `fakeroot`), a failed run's `error:` lines first in its reason,
+  the restart table names `komble-arch` (Relaunch was never offered); `71ab892` a catalogue
+  AppImage eep keeps reads as installed; `aac8c3f` the plugin sheet under the wizard and the
+  ops' dialogs (new in the port). Bugs 1–4 are in 0.28 too. The fifth is ewe's (2a above).
+  Design questions left: the conflict dialog's long primary button overflows; "You're up to
+  date" when the repo check failed; a pkgrel-only update reads "0.28.0beta→0.28.0beta"; the AUR
+  review card opens below the list; All lists 1,673 fuzzy AppImages before the real package.
 - 2026-12-06: **phase 0 + 1** on `feat/komble-libewe`: the plan and inventory; 112 reference shots
   of 0.28.0 from the dev mock (56 scenes, both themes, 700/560 px) and the measuring scripts;
   `komble-core` (80 tests: the moved ones + ctx, store, rt, launch) with the Tauri build on top of
