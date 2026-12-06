@@ -27,6 +27,16 @@ pub struct Demo {
     pub empty: bool,
     /// `?needs`: Stremio Enhanced installed without its streaming server.
     pub needs: bool,
+    // ---- the ops' stand-in (app/src/ops.rs `fake`) ----
+    /// A transaction stops halfway and waits there (a `--shot` of its progress).
+    pub hold: bool,
+    /// `?eepfail=<verb>` and the like: that transaction fails (install,
+    /// update, remove, package, appimage).
+    pub fail: String,
+    /// `?dialog=conflict`: the system upgrade meets pacman's question.
+    pub conflict: bool,
+    /// `?dialog=restart`: what `restart_state` answers (reboot, komble; "" = none).
+    pub restart: String,
 }
 
 /// The AM catalog of the mock (`app(...)` in dev-mock.html): no icons.

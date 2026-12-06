@@ -151,8 +151,8 @@ fn actions<'a>(app: &Komble, d: &Detail, item: &Item, live: &Item) -> Vec<Elemen
     } else {
         eep_verb.is_some()
     };
-    let prog = st.progress.get(&item.id).copied();
-    let pct = prog.and_then(|p| p.percent());
+    let prog = st.progress.get(&item.id).cloned();
+    let pct = prog.as_ref().and_then(|p| p.percent());
     let mut a: Vec<Element<'a, Message>> = Vec::new();
     let boxed = || Box::new(item.clone());
     if installed {
@@ -192,7 +192,7 @@ fn actions<'a>(app: &Komble, d: &Detail, item: &Item, live: &Item) -> Vec<Elemen
                 .into(),
         );
     } else if busy || prog.is_some() {
-        let label = if prog.is_some_and(|p| p.integrating) {
+        let label = if prog.as_ref().is_some_and(|p| p.integrating) {
             "Adding to the app menu…"
         } else if prog.is_some() {
             "Downloading…"
@@ -294,18 +294,33 @@ pub fn view<'a>(app: &'a Komble, d: &'a Detail, layout: &Layout) -> Element<'a, 
     let mut body = Column::new()
         .spacing(s.space_s + s.space_xs)
         .width(Length::Fill);
+    let fixing = app.store.fixing.as_deref();
     for n in &d.needs {
-        // `.need { margin: space-s 0 }`
+        // `.need { margin: space-s 0 }`; one fix at a time ("Getting it…")
+        let fix = Op::FixNeed {
+            need: n.id.clone(),
+            app: item.name.clone(),
+            key: if item.is_pkg() {
+                item.pkg.clone()
+            } else {
+                item.id.clone()
+            },
+        };
+        let label = if fixing == Some(n.id.as_str()) {
+            "Getting it…".to_string()
+        } else {
+            n.action.clone()
+        };
         body = body.push(
             container(
                 inline_alert(Tone::Warning, n.title.clone())
                     .description(n.detail.clone())
                     .action(
-                        button(n.action.clone())
+                        button(label)
                             .icon("download")
                             .variant(Variant::Primary)
                             .size(ControlSize::Sm)
-                            .on_press(Message::Ops(Op::FixNeed(n.id.clone()))),
+                            .on_press_maybe(fixing.is_none().then_some(Message::Ops(fix))),
                     ),
             )
             .padding(Padding::from([s.space_s, 0.0])),

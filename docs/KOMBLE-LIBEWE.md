@@ -349,6 +349,50 @@ arm each (the seams are in: `Message::Ops`, `Page::*`, `Reply`, `Store`).
 
 Then phase 3 (lead): merge, parity shots of every scene, review, measurements, PKGBUILD + CI.
 
+### The ops API (`app/src/ops.rs`): what the other pages call
+
+A view sends `Message::Ops(op)`; a page's `update` arm runs one itself with
+`self.op(op)` (it returns the `Task`). `Op::Then(Box::new(op), Box::new(msg))`
+sends `msg` when `op` is over, whatever came of it (Updates' "check again",
+`updateAll`'s next step). Every op keeps the shared busy state in `Store`, says
+what the 0.28 component said in a toast and reads what changed again (the real
+back end; the demo's lists never move, so a stand-in transaction leaves what it
+marked).
+
+| op | from | does (the 0.28 spec) |
+|---|---|---|
+| `Install(item)`, `InstallCurated(item)`, `Update(item)`, `Remove(item)` | cards, the app page | AppCard / CuratedCard / AppDetail: eep → `eepRun`; AUR → `Review`; a repository or ewe package → pacman / first-party under `busy_pkgs`; an AppImage → `installFromItem`, its `progress` the card's state; `Remove` arms first (4 s) |
+| `Review(pkg)` | anything AUR | `store.aur_review = Some(pkg)` (For you also fills `store.aur_queue`), the app page closes, page = Aur. **The AUR page takes `store.aur_review` (`Option::take`) and opens that review.** |
+| `Eep(EepVerb::{Install, Update, Remove, Hide}, vec![EepApp { eep, name }])` | Installed (remove / hide), Updates (eep updates) | `actions.js` `eepRun`: `eep_busy["eep:<id>"]`, the toasts, eep's words on a failure, `eep available` again |
+| `RemovePackage { pkg, name }` | Installed's tiles and lists | `busy_pkgs`, "Removing **name** (pkg)…", "Removed **pkg**", the lists again |
+| `RemoveAppImage { id, name }` | Installed | `store.removing` (the tile's "Removing…"), "Removed **name**" |
+| `UpdateAppImage { id, name, latest }` | Updates | `progress[id]` from `install-progress`, "Updated **name** to latest" |
+| `UpgradeSystem { repo, aur }` | Updates' `systemUpgradeAll` | the toast, `-Syu`, pacman's question as the conflict dialog (yes → the rerun with `--ask 4`, no → "Update canceled. Nothing was changed."), the restart dialog, then the AUR rebuilds, "System updated"; `store.upgrading` while it runs |
+| `RestartState` | Updates, when it opens | `restart_state` → `store.restart_need` (Updates' alert) and the dialog, once |
+| `Restart(kind)` | Updates' alert button | `restart_action`; "komble" execs the new Komble (`--updates`) once no work is in flight |
+| `PokeShell` | Updates, after its check | `de::poke_shell_updates` (every privileged run pokes by itself) |
+| `FixNeed { need, app, key }` | the app page, Installed's needs | `store.fixing` ("Getting it…", every fix button waits), "Done. Restart **app** to use it.", `needs(key)` again (`Reply::Needs`) |
+| `InstallPick`, `DismissPick`, `InstallMissing`, `InstallManifest` | For you | ForYou.svelte's flows (`ensureCurrent` first, `install_note`, `install_error`, the picks read again) |
+
+- **Store fields ops fills** (read them, don't keep copies): `busy_pkgs`,
+  `eep_busy` ("eep:<id>" → install | update | remove | hide), `progress` (id →
+  `Progress { downloaded, total, integrating, stage }`, from `install-progress`;
+  `stage` is the AUR build's and first-party's), `removing` (AppImage ids),
+  `fixing`, `upgrading`, `restart_need` (`Restart { level, reasons, packages }`),
+  `aur_review`, `aur_queue`, `build_log` (`install-log`: package → log), `ewe_log`
+  (`ewe-update` lines as Updates formatted them, the last 400).
+- **Toasts**: `self.say(words, Say::Info | Success | Warning | Error, ms)` is
+  stores.js `toast()`: one at a time, the close button, 5 s, 8 s for a failure, or
+  `ms`; an info line ending in "…" shows the spinner and still goes after its time.
+- **Events**: `Message::Event` is `ops::event` (`install-progress`, `install-log`,
+  `eep-changed`, `ewe-update`).
+- **Dialogs**: `view/dialogs.rs` (conflict, restart) over the window; the toasts
+  over every layer, on a layer of their own (`view::window`).
+- **Scenes**: `ops::scene` runs before phase 1's scenes in `shot()`; the demo's
+  stand-in (`ops::fake`, `Demo { hold, fail, conflict, restart }`) answers every
+  transaction with dev-mock.html's events — nothing is installed in a test or a
+  shot.
+
 ## Status
 
 - 2026-12-06: **phase 0 + 1** on `feat/komble-libewe`: the plan and inventory; 112 reference shots
