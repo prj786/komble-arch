@@ -13,7 +13,7 @@ use komble_core::store as kstore;
 use serde_json::{Map, Value, json};
 
 use crate::app::{Komble, Message};
-use crate::model::plugins::{Say, say};
+use crate::ops::{Op, Say};
 use crate::services::backend::Backend;
 
 /// The store file.
@@ -280,33 +280,31 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             s.rechecking = false;
             match info {
                 Some(i) => s.system = Some(i),
-                None if !start => say(app, Say::Error, "Couldn’t check the system", None),
+                None if !start => return app.say("Couldn’t check the system", Say::Error, None),
                 None => {}
             }
             let Some(i) = info.filter(|_| start) else {
                 return Task::none();
             };
-            let mut t = Task::none();
+            let mut t = Vec::new();
             if i.gnome && !i.appindicator_ok && !app.prefs.saved.hint_shown {
-                say(
-                    app,
-                    Say::Info,
+                t.push(app.say(
                     "Tray icons on GNOME need the “AppIndicator and KStatusNotifier Support” extension. Settings › System shows how to add it.",
+                    Say::Info,
                     Some(15000),
-                );
+                ));
                 let mut p = app.prefs.saved.clone();
                 p.hint_shown = true;
-                t = store(app, p).map(|r| settings_msg(Msg::Stored(r)));
+                t.push(store(app, p).map(|r| settings_msg(Msg::Stored(r))));
             }
             if !i.fuse2 {
-                say(
-                    app,
-                    Say::Warning,
+                t.push(app.say(
                     "AppImages may not start: fuse2 is missing. Fix it in Settings › System.",
+                    Say::Warning,
                     Some(10000),
-                );
+                ));
             }
-            t
+            Task::batch(t)
         }
         Msg::Eep(e) => {
             s.eep = e;
@@ -328,56 +326,45 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             let p = s.draft.clone();
             store(app, p).map(|r| settings_msg(Msg::Saved(r)))
         }
-        Msg::Saved(r) => {
-            match r {
-                Ok(p) => {
-                    app.github_token = p.token();
-                    app.prefs.saved = p;
-                    say(app, Say::Success, "Saved the settings", None);
-                }
-                Err(e) => say(app, Say::Error, e, None),
+        Msg::Saved(r) => match r {
+            // what ops reads too: the token, the AppImage folder, the switch
+            Ok(p) => {
+                app.prefs.saved = p;
+                app.say("Saved the settings", Say::Success, None)
             }
-            Task::none()
-        }
+            Err(e) => app.say(e, Say::Error, None),
+        },
         Msg::Advanced(on) => {
             s.draft.advanced_mode = on;
             let mut p = s.saved.clone();
             p.advanced_mode = on;
             store(app, p).map(|r| settings_msg(Msg::Stored(r)))
         }
-        Msg::Stored(r) => {
-            match r {
-                Ok(p) => app.prefs.saved = p,
-                Err(e) => say(app, Say::Error, e, None),
+        Msg::Stored(r) => match r {
+            Ok(p) => {
+                app.prefs.saved = p;
+                Task::none()
             }
-            Task::none()
-        }
+            Err(e) => app.say(e, Say::Error, None),
+        },
         Msg::Recheck => {
             s.rechecking = true;
             Task::batch([read_eep(app), system(app, false)])
         }
         Msg::FixFuse => {
-            say(
-                app,
-                Say::Info,
+            let said = app.say(
                 "Installing **fuse2**. You may be asked for your password…",
+                Say::Info,
                 None,
             );
-            match &app.backend {
-                Backend::Real(_) => ops_shim::install_fuse2(),
-                Backend::Demo(_) => Task::done(Ok(String::new())),
-            }
-            .map(|r| settings_msg(Msg::FuseDone(r)))
+            Task::batch([said, app.op(Op::InstallFuse2)])
         }
         Msg::FuseDone(r) => match r {
             Ok(_) => {
-                say(app, Say::Success, "Installed **fuse2**", None);
-                update(app, Msg::Recheck)
+                let said = app.say("Installed **fuse2**", Say::Success, None);
+                Task::batch([said, update(app, Msg::Recheck)])
             }
-            Err(e) => {
-                say(app, Say::Error, e, None);
-                Task::none()
-            }
+            Err(e) => app.say(e, Say::Error, None),
         },
         Msg::CopyManifest => {
             let dump = match &app.backend {
@@ -395,31 +382,11 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
         }
         Msg::Manifest(r) => match r {
             Ok(text) => {
-                say(app, Say::Success, "Copied the manifest", None);
-                ewe::iced::clipboard::write(text)
+                let said = app.say("Copied the manifest", Say::Success, None);
+                Task::batch([said, ewe::iced::clipboard::write(text)])
             }
-            Err(e) => {
-                say(
-                    app,
-                    Say::Error,
-                    format!("Couldn’t copy the manifest: {e}"),
-                    None,
-                );
-                Task::none()
-            }
+            Err(e) => app.say(format!("Couldn’t copy the manifest: {e}"), Say::Error, None),
         },
-    }
-}
-
-/// The ops slice's entry point for a one-click system fix (`app/src/ops.rs`,
-/// written in parallel): until it lands, a shim of its shape calling
-/// komble-core as 0.28 did (a pacman run under pkexec, the Working guard held
-/// by the core).
-mod ops_shim {
-    use ewe::iced::Task;
-
-    pub fn install_fuse2() -> Task<Result<String, String>> {
-        Task::future(komble_core::system::install_fuse2())
     }
 }
 

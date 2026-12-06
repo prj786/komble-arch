@@ -23,11 +23,11 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use ewe::iced::{Subscription, Task};
-use ewe::theme::Tone;
 use serde_json::{Map, Value};
 
 use crate::app::{Komble, Message};
 use crate::model::Page;
+use crate::ops::{Op, Say};
 use crate::services::backend::Backend;
 
 /// The plugin guide (⋯ → Open the guide).
@@ -823,19 +823,6 @@ pub enum Call {
     Arrange,
 }
 
-/// The ops slice's entry point for installing a plugin (`app/src/ops.rs`,
-/// written in parallel): a plugin from ewe may need packages first, a pacman
-/// transaction under pkexec. Until ops lands, this shim has its shape and
-/// calls komble-core as 0.28 did (`plugin_install` holds the Working guard
-/// across the pacman run itself).
-mod ops_shim {
-    use serde_json::Value;
-
-    pub async fn install_plugin(id: String) -> Result<Value, String> {
-        komble_core::plugins::plugin_install(id).await
-    }
-}
-
 /// Run `call` through komble-core (`ewe-plugin`): the tool's output (its last
 /// line is a toast's words), or its own error line. Never on the UI thread:
 /// [`call()`] runs it as a `Task`; a test runs it against a stub `ewe-plugin`.
@@ -844,7 +831,7 @@ pub async fn execute(call: Call) -> Result<String, String> {
     let text = |r: Result<Value, String>| r.map(|v| v.to_string());
     match call {
         Call::List => text(p::plugin_list().await),
-        Call::Install(id) => text(ops_shim::install_plugin(id).await),
+        Call::Install(id) => text(p::plugin_install(id).await),
         Call::Add(url, enable) => p::plugin_add(url, enable).await,
         Call::SetEnabled(id, on) => p::plugin_set_enabled(id, on).await,
         Call::Update(id) => p::plugin_update(Some(id)).await,
@@ -1031,10 +1018,6 @@ pub struct Plugins {
     /// What was asked of `ewe-plugin`, newest last (the last 64): tests and
     /// the shot log read it.
     pub calls: Vec<Call>,
-    /// The last toast this slice put up, as worded (`**bold**` and all):
-    /// tests read it (a toast's bold parts are spans the simulator cannot
-    /// find as one text).
-    pub said: String,
 }
 
 impl Plugins {
@@ -1117,33 +1100,6 @@ impl Plugins {
 
 fn plugins_msg(m: Msg) -> Message {
     Message::Plugins(m)
-}
-
-/// The toast tones 0.28 used (stores.js `toast(message, type, ms)`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Say {
-    Success,
-    Info,
-    Warning,
-    Error,
-}
-
-/// A toast as the page worded it: `**name**` set in weight 600; an info
-/// toast that ends in "…" is ongoing (a spinner).
-pub fn say(app: &mut Komble, tone: Say, message: impl Into<String>, ms: Option<u64>) {
-    let message: String = message.into();
-    app.plugins.said = message.clone();
-    let ongoing = tone == Say::Info && message.trim_end().ends_with('…');
-    let ms = ms.unwrap_or(if tone == Say::Error { 8000 } else { 5000 });
-    let mut t = ewe::widget::toast(message);
-    t = match tone {
-        Say::Success => t.success(),
-        Say::Error => t.danger(),
-        Say::Warning => t.icon("alert-triangle").tone(Tone::Warning),
-        Say::Info if ongoing => t.busy(),
-        Say::Info => t.icon("info"),
-    };
-    app.toasts.push(t.timeout(Duration::from_millis(ms)));
 }
 
 fn later(d: Duration, m: Msg) -> Task<Message> {
@@ -1253,6 +1209,11 @@ fn run(app: &mut Komble, id: &str, c: Call, ok: Option<String>) -> Task<Message>
     }
     app.plugins.busy = id.to_string();
     app.plugins.log(&c);
+    if let Call::Install(id) = c {
+        // a plugin from ewe may need packages first: a pacman run under
+        // pkexec, ops' business (its answer is `Msg::Ran`)
+        return app.op(Op::InstallPlugin { id, ok });
+    }
     call(&app.backend, app.plugins.demo.as_mut(), c).map(move |result| {
         plugins_msg(Msg::Ran {
             ok: ok.clone(),
@@ -1305,8 +1266,7 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
                     p.error = e;
                 }
             }
-            take_options(app);
-            Task::none()
+            take_options(app)
         }
         Msg::Show(f) => {
             app.plugins.show = f;
@@ -1353,19 +1313,20 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
                 .as_ref()
                 .map(|m| m.packages.clone())
                 .unwrap_or_default();
-            if !pkgs.is_empty() {
-                say(
-                    app,
-                    Say::Info,
+            let said = if pkgs.is_empty() {
+                Task::none()
+            } else {
+                app.say(
                     format!(
                         "Installing {} first. You may be asked for your password…",
                         pkgs.join(", ")
                     ),
+                    Say::Info,
                     Some(15000),
-                );
-            }
+                )
+            };
             let ok = format!("Installed **{}**. The shell is restarting.", e.name);
-            run(app, &id, Call::Install(id.clone()), Some(ok))
+            Task::batch([said, run(app, &id, Call::Install(id.clone()), Some(ok))])
         }
         Msg::Update(id) => run(app, &id.clone(), Call::Update(id), None),
         Msg::Remove(id) => {
@@ -1418,7 +1379,7 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             Some("Restored the plugins".into()),
         ),
         Msg::Ran { ok, result } => {
-            match result {
+            let said = match result {
                 Ok(out) => {
                     let words = ok
                         .or_else(|| {
@@ -1428,19 +1389,18 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
                                 .filter(|l| !l.is_empty())
                         })
                         .unwrap_or_else(|| "Done".into());
-                    let adding = app.plugins.busy == "add";
-                    say(app, Say::Success, words, None);
-                    if adding {
+                    if app.plugins.busy == "add" {
                         app.plugins.url.clear();
                         if app.plugins.sheet == Some(Sheet::Add) {
                             app.plugins.sheet = None;
                         }
                     }
+                    app.say(words, Say::Success, None)
                 }
-                Err(e) => say(app, Say::Error, e, Some(8000)),
-            }
+                Err(e) => app.say(e, Say::Error, Some(8000)),
+            };
             app.plugins.busy.clear();
-            reread(app)
+            Task::batch([said, reread(app)])
         }
         Msg::Reread(seq) => {
             if seq == app.plugins.reread {
@@ -1468,7 +1428,7 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
         }
         Msg::Written { id, key, result } => {
             app.plugins.writing = false;
-            match result {
+            let said = match result {
                 Ok(_) => {
                     let e = app.plugins.listing.as_ref().and_then(|l| l.entry(&id));
                     let label = e
@@ -1480,25 +1440,21 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
                         .and_then(|e| e.live.as_ref())
                         .map(|l| l.name.clone())
                         .unwrap_or_else(|| id.clone());
-                    say(
-                        app,
-                        Say::Success,
-                        format!("Saved **{label}** for {name}"),
-                        None,
-                    );
+                    app.say(format!("Saved **{label}** for {name}"), Say::Success, None)
                 }
                 Err(e) => {
                     // the plugin's own value shows again
                     app.plugins.drafts.remove(&(id, key));
-                    say(app, Say::Error, e, Some(8000));
+                    app.say(e, Say::Error, Some(8000))
                 }
-            }
+            };
             let next = write_next(app);
-            if app.plugins.writing {
+            let then = if app.plugins.writing {
                 next
             } else {
                 reread(app)
-            }
+            };
+            Task::batch([said, then])
         }
         Msg::Draft { id, key, text } => {
             app.plugins.drafts.insert((id, key), text);
@@ -1642,12 +1598,11 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             app.plugins.busy.clear();
             let open = match r {
                 Ok(dest) => {
-                    say(
-                        app,
-                        Say::Success,
+                    let said = app.say(
                         format!(
                             "Created **{dest}**, a git repository. Edit the QML, then try it with ewe-plugin dev or push it."
                         ),
+                        Say::Success,
                         Some(9000),
                     );
                     if app.plugins.sheet == Some(Sheet::New) {
@@ -1655,17 +1610,15 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
                     }
                     app.plugins.new_id.clear();
                     app.plugins.new_name.clear();
-                    match app.backend {
+                    let open = match app.backend {
                         Backend::Real(_) => {
                             ewe::desktop::open(dest).map(|_| Message::Opened(Ok(())))
                         }
                         Backend::Demo(_) => Task::none(),
-                    }
+                    };
+                    Task::batch([said, open])
                 }
-                Err(e) => {
-                    say(app, Say::Error, e, Some(8000));
-                    Task::none()
-                }
+                Err(e) => app.say(e, Say::Error, Some(8000)),
             };
             Task::batch([open, reread(app)])
         }
@@ -1697,24 +1650,23 @@ fn write_next(app: &mut Komble) -> Task<Message> {
 }
 
 /// `komble --options=<id>`: that plugin's sheet once the list is read.
-fn take_options(app: &mut Komble) {
+fn take_options(app: &mut Komble) -> Task<Message> {
     let Some(id) = app.plugins.pending_options.clone() else {
-        return;
+        return Task::none();
     };
     let Some(listing) = &app.plugins.listing else {
-        return;
+        return Task::none();
     };
     app.plugins.pending_options = None;
     if listing.entry(&id).is_some() {
         app.plugins.sheet = Some(Sheet::Plugin(id));
-    } else {
-        say(
-            app,
-            Say::Info,
-            format!("{id} isn’t a plugin this machine knows. Add it with Add plugin…"),
-            None,
-        );
+        return Task::none();
     }
+    app.say(
+        format!("{id} isn’t a plugin this machine knows. Add it with Add plugin…"),
+        Say::Info,
+        None,
+    )
 }
 
 // ── scenes ──────────────────────────────────────────────────────────────────

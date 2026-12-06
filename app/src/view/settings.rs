@@ -11,7 +11,7 @@ use ewe::typography::styled;
 use ewe::widget::{Variant, badge, button, inline_alert, spinner, switch, text_field};
 
 use super::Layout;
-use super::plugins::{group, group_head, page, well};
+use super::parts::{group_head, group_of, page, well};
 use crate::app::{Komble, Message};
 use crate::model::settings::Msg;
 
@@ -119,7 +119,7 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
     ];
 
     // Behavior
-    blocks.push(group(
+    blocks.push(group_of(
         true,
         vec![
             group_head("Behavior".into(), None),
@@ -148,7 +148,7 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
     ]
     .spacing(s.space_s)
     .align_y(Alignment::Center);
-    blocks.push(group(
+    blocks.push(group_of(
         false,
         vec![
             group_head("Sources".into(), None),
@@ -243,7 +243,7 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
             );
         }
     }
-    blocks.push(group(false, system));
+    blocks.push(group_of(false, system));
 
     // Advanced
     let mut adv: Vec<Element<'a, Message>> = vec![setting_row(
@@ -276,9 +276,9 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
             Vec::new(),
         ));
     }
-    blocks.push(group(
+    blocks.push(group_of(
         false,
         vec![group_head("Advanced".into(), None), well(adv)],
     ));
-    page(SCROLL, false, blocks)
+    page(SCROLL, blocks)
 }

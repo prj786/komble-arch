@@ -56,7 +56,7 @@ pub struct Store {
     pub eep_busy: HashMap<String, String>,
     /// Installs in flight by item id.
     pub progress: HashMap<String, Progress>,
-    /// The rail's Updates count (phase 2 fills it).
+    /// The rail's Updates count (the start's count, then Updates' check).
     pub updates_count: usize,
     // ---- ops (app/src/ops.rs): what a transaction in flight or just done
     // left for every page to read ----
@@ -69,10 +69,6 @@ pub struct Store {
     /// What still has to restart after an upgrade (`RestartNeed`): Updates
     /// keeps its alert until it is acted on; the dialog shows it once.
     pub restart_need: Option<Restart>,
-    /// The last `install-log` of a build, by package (the AUR page's log).
-    pub build_log: HashMap<String, String>,
-    /// The streamed lines of an in-app ewe update (`ewe-update`), the last 400.
-    pub ewe_log: Vec<String>,
 }
 
 /// What an upgrade left that is not running yet (komble-core's

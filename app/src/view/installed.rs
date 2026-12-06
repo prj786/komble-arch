@@ -22,8 +22,8 @@ use ewe::widget::{
 };
 
 use super::Layout;
-use super::foryou::{group, group_head, well};
 use super::icon::{Side, app_icon, app_icon_on};
+use super::parts::{group, group_head, page_with, well};
 use crate::app::{Komble, Message};
 use crate::model::Page;
 use crate::model::installed::{Cards, Msg as M, TakeAway, Tile, format_date};
@@ -215,41 +215,6 @@ pub(crate) fn compact_empty<'a>(
     e.into()
 }
 
-/// The page (`.page`): 24px sides, 32px under, blocks 8px apart, at most
-/// 720px wide (`wide`: the whole pane, `.page--wide`), scrolling. `on_scroll`
-/// is not needed: the long lists window themselves ([`windowed`]).
-pub(crate) fn page<'a>(
-    blocks: Vec<Element<'a, Message>>,
-    wide: bool,
-    id: &'static str,
-) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    let mut col = Column::with_children(blocks)
-        .spacing(s.space_s)
-        .width(Length::Fill);
-    if !wide {
-        // panel-lg + 5 × space-lg
-        col = col.max_width(s.panel_lg + 5.0 * s.space_lg);
-    }
-    let body = container(col).padding(Padding {
-        top: 0.0,
-        right: s.space_md + s.space_s,
-        bottom: s.space_lg,
-        left: s.space_md + s.space_s,
-    });
-    ewe::iced::widget::scrollable(body)
-        .direction(ewe::iced::widget::scrollable::Direction::Vertical(
-            ewe::iced::widget::scrollable::Scrollbar::new()
-                .width(s.space_xs)
-                .scroller_width(s.space_xs)
-                .margin(s.space_xxs),
-        ))
-        .id(id)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
-}
-
 /// How many rows a windowed block holds.
 const BLOCK: usize = 4;
 
@@ -304,7 +269,9 @@ fn needs_alerts<'a>(app: &'a Komble, key: &str, name: &str) -> Vec<Element<'a, M
     };
     list.iter()
         .map(|n| {
-            let fixing = i.fixing.as_deref() == Some(n.id.as_str());
+            // ops' one fix at a time (`store.fixing`): every fix button waits
+            let busy = app.store.fixing.as_deref();
+            let fixing = busy == Some(n.id.as_str());
             let b = button(if fixing {
                 "Getting it…".to_string()
             } else {
@@ -314,8 +281,7 @@ fn needs_alerts<'a>(app: &'a Komble, key: &str, name: &str) -> Vec<Element<'a, M
             .variant(Variant::Primary)
             .size(ControlSize::Sm)
             .on_press_maybe(
-                i.fixing
-                    .is_none()
+                busy.is_none()
                     .then(|| wrap(M::Fix(n.id.clone(), name.to_string()))),
             );
             // `.need { margin: space-s 0 }`
@@ -902,7 +868,7 @@ pub fn view<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
     } else if i.lists.cards != Cards::Unread {
         blocks.extend(lists(app));
     }
-    let body = page(blocks, grid, crate::model::installed::PAGE_ID);
+    let body = page_with(crate::model::installed::PAGE_ID, blocks, grid, false);
     // the tile menu the app holds: at the pointer (a right click) or under ⋯
     let open = i.menu.as_ref().and_then(|m| {
         let tiles = i.tiles(app);

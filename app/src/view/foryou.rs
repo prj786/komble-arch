@@ -12,33 +12,14 @@ use ewe::widget::{Variant, badge, button, empty_state, header_bar, inline_alert,
 
 use super::Layout;
 use super::icon::{Side, app_icon};
+use super::parts::{group, group_head, note, page, well};
 use crate::app::{ForYouMsg as M, Komble, Message, Op};
 use crate::model::Page;
 use crate::model::format::plural;
 use crate::model::foryou::{hero_desc, pick_rows};
 
-/// A Group's header (`.ewe-section` with the overline title): an optional
-/// small action at the bottom right, at least `control-sm` tall.
-pub(crate) fn group_head<'a>(
-    title: String,
-    action: Option<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    let mut line =
-        row![container(styled(Type::Overline, title).class(TextClass::Muted)).width(Length::Fill)]
-            .spacing(s.space_s)
-            .align_y(Alignment::End);
-    if let Some(a) = action {
-        line = line.push(a);
-    }
-    // iced has no min-height: a strut beside the line (no spacing slot of its
-    // own). Flush with the well's edge: Group.svelte's `.ewe-section` has no
-    // inset (libewe's overline section header has 8px).
-    row![space().height(s.control_sm), line]
-        .align_y(Alignment::End)
-        .width(Length::Fill)
-        .into()
-}
+/// The page's scroll area.
+pub const SCROLL: &str = "foryou-page";
 
 /// A row of a list well (`.ewe-row`): the 32px icon, the title with its
 /// source badge, an optional line under it, the controls at the end.
@@ -80,26 +61,6 @@ fn app_row<'a>(
         .padding(Padding::from([s.space_xs, s.space_s]))
         .width(Length::Fill)
         .into()
-}
-
-/// A list well (`.ewe-list` inside the pane): `surface-overlay`, 1px
-/// `border-subtle`, `rounded`, 4px inside the border, rows 2px apart, no
-/// dividers.
-pub(crate) fn well<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    let t = ewe::theme::tokens();
-    let s = &t.size;
-    container(
-        ewe::focus::group(
-            Column::with_children(rows)
-                .spacing(s.space_xxs)
-                .width(Length::Fill),
-        )
-        .axis(ewe::focus::Axis::Vertical),
-    )
-    .padding(s.space_xs + t.shape.border_1)
-    .width(Length::Fill)
-    .class(Container::List)
-    .into()
 }
 
 fn busy<'a>() -> Element<'a, Message> {
@@ -369,27 +330,6 @@ fn manifest_groups<'a>(app: &'a Komble) -> Vec<Element<'a, Message>> {
     out
 }
 
-/// `.group`: 16px above a group (8 more than the page's gap) — except the
-/// first block under the header, which `picks_group` is and needs none.
-pub(crate) fn group<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    container(content)
-        .padding(Padding {
-            top: s.space_md - s.space_s,
-            ..Padding::ZERO
-        })
-        .width(Length::Fill)
-        .into()
-}
-
-/// `.note`: an explanatory line under a group, 8px in.
-pub(crate) fn note<'a>(words: &'static str) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    container(ewe::typography::caption(words).class(TextClass::Muted))
-        .padding(Padding::from([0.0, s.space_s]))
-        .into()
-}
-
 pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
     let t = ewe::theme::tokens();
     let s = &t.size;
@@ -477,34 +417,7 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
     blocks.push(note(
         "Only apps are listed: packages that ship a launcher. Kernels, drivers and libraries come back the usual way, as dependencies.",
     ));
-    page(blocks)
-}
-
-/// `.page`: a reading column at most 720px wide, 24px sides, 32px under, blocks
-/// 8px apart (a group keeps 16px above it), scrolling.
-fn page<'a>(blocks: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    // 720px: panel-lg + 5 × space-lg
-    let col = Column::with_children(blocks)
-        .spacing(s.space_s)
-        .max_width(s.panel_lg + 5.0 * s.space_lg)
-        .width(Length::Fill);
-    let body = container(col).padding(Padding {
-        top: 0.0,
-        right: s.space_md + s.space_s,
-        bottom: s.space_lg,
-        left: s.space_md + s.space_s,
-    });
-    ewe::iced::widget::scrollable(body)
-        .direction(ewe::iced::widget::scrollable::Direction::Vertical(
-            ewe::iced::widget::scrollable::Scrollbar::new()
-                .width(s.space_xs)
-                .scroller_width(s.space_xs)
-                .margin(s.space_xxs),
-        ))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+    page(SCROLL, blocks)
 }
 
 /// `<pre class="log">` in an alert: the reason as pacman or eep said it, in

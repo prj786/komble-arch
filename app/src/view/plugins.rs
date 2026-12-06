@@ -5,9 +5,8 @@
 //! row opens the plugin's sheet ([`super::plugin_sheet`]); the controls in the
 //! trail never do.
 //!
-//! The page's own looks (a group, its list well, the reading column) are the
-//! For you page's, kept here for the pages of this slice (Plugins, the sheet,
-//! Settings).
+//! The page's parts (a group, its list well, the reading column) are every
+//! page's (`view::parts`).
 
 use ewe::focus::{Ring, focusable};
 use ewe::iced::widget::{
@@ -24,6 +23,7 @@ use ewe::widget::{
 };
 
 use super::Layout;
+use super::parts::{group_head, group_of, page_with, well};
 use crate::app::{Komble, Message};
 use crate::model::Page;
 use crate::model::plugins::{Entry, Filter, GUIDE, Msg, State, Where};
@@ -33,102 +33,6 @@ pub const SCROLL: &str = "plugins-page";
 
 pub(crate) fn m(msg: Msg) -> Message {
     Message::Plugins(msg)
-}
-
-/// A Group's header (`.ewe-section`, the overline title): an optional small
-/// action at the bottom right, at least `control-sm` tall, flush with the
-/// well (For you's `group_head`).
-pub(crate) fn group_head<'a>(
-    title: String,
-    action: Option<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    let mut line =
-        row![container(styled(Type::Overline, title).class(TextClass::Muted)).width(Length::Fill)]
-            .spacing(s.space_s)
-            .align_y(Alignment::End);
-    if let Some(a) = action {
-        line = line.push(a);
-    }
-    // iced has no min-height: a strut beside the line (no spacing slot)
-    row![space().height(s.control_sm), line]
-        .align_y(Alignment::End)
-        .width(Length::Fill)
-        .into()
-}
-
-/// A list well inside the pane (`.ewe-list`): `surface-overlay`, 1px
-/// `border-subtle`, `rounded`, 4px inside the border, rows 2px apart.
-pub(crate) fn well<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    let t = ewe::theme::tokens();
-    let s = &t.size;
-    container(
-        ewe::focus::group(
-            Column::with_children(rows)
-                .spacing(s.space_xxs)
-                .width(Length::Fill),
-        )
-        .axis(ewe::focus::Axis::Vertical),
-    )
-    .padding(s.space_xs + t.shape.border_1)
-    .width(Length::Fill)
-    .class(Container::List)
-    .into()
-}
-
-/// `.group`: a header, 8px, its content (and what goes after it, 8px apart);
-/// 8px more above it than the page's gap, unless it follows the header.
-pub(crate) fn group<'a>(first: bool, blocks: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    container(
-        Column::with_children(blocks)
-            .spacing(s.space_s)
-            .width(Length::Fill),
-    )
-    .padding(Padding {
-        top: if first { 0.0 } else { s.space_md - s.space_s },
-        ..Padding::ZERO
-    })
-    .width(Length::Fill)
-    .into()
-}
-
-/// `.page`: a reading column at most 720px wide, 24px sides, 32px under,
-/// blocks 8px apart, scrolling. `beside`: a sheet is open, and the column
-/// keeps out of its way (`.page.has-sheet`).
-pub(crate) fn page<'a>(
-    id: &'static str,
-    beside: bool,
-    blocks: Vec<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    let col = Column::with_children(blocks)
-        .spacing(s.space_s)
-        .max_width(s.panel_lg + 5.0 * s.space_lg)
-        .width(Length::Fill);
-    let side = s.space_md + s.space_s;
-    let body = container(col).padding(Padding {
-        top: 0.0,
-        right: side
-            + if beside {
-                s.panel_md + s.window_gap
-            } else {
-                0.0
-            },
-        bottom: s.space_lg,
-        left: side,
-    });
-    ewe::iced::widget::scrollable(body)
-        .id(id)
-        .direction(ewe::iced::widget::scrollable::Direction::Vertical(
-            ewe::iced::widget::scrollable::Scrollbar::new()
-                .width(s.space_xs)
-                .scroller_width(s.space_xs)
-                .margin(s.space_xxs),
-        ))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
 }
 
 /// `.ewe-empty` with a spinner in the disc (the page waiting for its list).
@@ -373,7 +277,7 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
 
     if !p.loaded {
         blocks.push(waiting("Reading your plugins…"));
-        return page(SCROLL, p.sheet.is_some(), blocks);
+        return page_with(SCROLL, blocks, false, p.sheet.is_some());
     }
     let Some(l) = &p.listing else {
         blocks.push(
@@ -382,7 +286,7 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
                 .action(button("Check for updates").on_press(Message::Go(Page::Updates)))
                 .into(),
         );
-        return page(SCROLL, p.sheet.is_some(), blocks);
+        return page_with(SCROLL, blocks, false, p.sheet.is_some());
     };
 
     if l.safe_mode {
@@ -437,7 +341,7 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
     }
 
     if !ewe.is_empty() {
-        blocks.push(group(
+        blocks.push(group_of(
             false,
             vec![
                 group_head(format!("From ewe · {}", ewe.len()), None),
@@ -452,7 +356,7 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
         "Installed"
     };
     if !others.is_empty() {
-        blocks.push(group(
+        blocks.push(group_of(
             false,
             vec![
                 group_head(format!("{installed_word} · {}", others.len()), None),
@@ -483,7 +387,7 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
                 .on_press(m(Msg::OpenNew)),
         )
         .compact();
-        blocks.push(group(
+        blocks.push(group_of(
             false,
             vec![
                 group_head(installed_word.to_string(), None),
@@ -504,7 +408,7 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
             .on_press_maybe(p.busy.is_empty().then_some(m(Msg::RestoreAll)))
             .into()
         });
-        blocks.push(group(
+        blocks.push(group_of(
             false,
             vec![
                 group_head(
@@ -515,5 +419,5 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
             ],
         ));
     }
-    page(SCROLL, p.sheet.is_some(), blocks)
+    page_with(SCROLL, blocks, false, p.sheet.is_some())
 }

@@ -5,15 +5,15 @@
 //!
 //! The check is one task (`check_appimage_updates`, `list_upgradable` —
 //! `checkupdates`, never `pacman -Sy` — then ewe's and its apps' status with
-//! the repository's answer, and `eep updates` beside them). Updating is the ops
-//! slice's (`crate::ops_shim`, the lead's `crate::ops` after the merge); this
-//! page only says what to update in what order (a queue of [`Job`]s, one at a
-//! time, as the page awaited them) and checks again after.
+//! the repository's answer, and `eep updates` beside them). Updating is ops'
+//! (`crate::ops`: the toasts, the busy state, the conflict and restart
+//! dialogs); this page only says what to update in what order (a queue of
+//! [`Job`]s, one at a time, as the page awaited them) and checks again after.
+//! What a restart would finish is ops' `store.restart_need`.
 
 use std::collections::{HashMap, VecDeque};
 
 use ewe::iced::Task;
-use ewe::widget::toast;
 use komble_core::first_party::RepoUpdate;
 use komble_core::{appimage, eep, first_party, pacman, system};
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::app::{Komble, Message};
 use crate::model::demo::Demo;
 use crate::model::names::display_name;
-use crate::ops_shim as ops;
+use crate::ops::{EepApp, EepVerb, Op, Say};
 use crate::services::backend::Backend;
 use crate::services::events::Event;
 
@@ -108,14 +108,6 @@ pub struct Checked {
     pub checkupdates: Option<bool>,
 }
 
-/// What a restart would finish (pacman.rs `RestartNeed`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Restart {
-    /// reboot | logout | shell | komble
-    pub level: String,
-    pub reasons: Vec<String>,
-}
-
 /// One row of the "ewe desktop" group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopRow {
@@ -130,7 +122,7 @@ pub struct DesktopRow {
     pub note: String,
 }
 
-/// What follows an operation the ops slice ran: the message it sends when
+/// What follows an operation ops ran: the message it sends when
 /// the operation is over, whatever came of it (ops' `Op::Then`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum After {
@@ -188,7 +180,6 @@ pub struct Updates {
     pub fp: Vec<FpRow>,
     pub info: Info,
     pub checkupdates: Option<bool>,
-    pub restart: Option<Restart>,
     /// What the AppImage registry says is installed now (an update landed).
     pub ai_versions: HashMap<String, String>,
     /// The run's steps still to go.
@@ -226,14 +217,12 @@ pub enum Msg {
     EepRead(Vec<EepUpdate>),
     /// The AppImage registry read again after an update: id → version.
     AppImageVersions(HashMap<String, String>),
-    /// `restart_state` (a kernel updated by anyone still wants a restart).
-    RestartState(Option<Restart>),
-    /// The desktop update said it needs sudo in a terminal (the ops slice
-    /// sends this when `ewe_update` answers "needs-terminal").
-    NeedsTerminal,
+    /// A desktop step failed (ops sends it; `true`: the desktop update needs
+    /// sudo in a terminal): the desktop's other steps are off.
+    DesktopFailed(bool),
     /// pacman-contrib is (or is not) there now (the run goes on).
     Contrib(Option<bool>),
-    /// An operation the ops slice ran is over (its `then`).
+    /// An operation ops ran is over (its `then`).
     After(After),
     /// A block of a long list came near the view (`true`) or left it.
     Block(usize, bool),
@@ -484,7 +473,7 @@ fn check_task(app: &Komble) -> Task<Checked> {
     match &app.backend {
         Backend::Real(ctx) => {
             let ctx = ctx.clone();
-            let token = app.github_token.clone();
+            let token = app.prefs.saved.token();
             Task::future(async move {
                 // eep's, beside the rest: a newer app list from eep's server
                 // first (a failure there is a warning)
@@ -589,18 +578,6 @@ fn versions_task(backend: &Backend) -> Task<HashMap<String, String>> {
     }
 }
 
-fn restart_task(backend: &Backend) -> Task<Option<Restart>> {
-    match backend {
-        Backend::Real(_) => Task::perform(pacman::restart_state(), |r| {
-            (r.level != "none").then_some(Restart {
-                level: r.level,
-                reasons: r.reasons,
-            })
-        }),
-        Backend::Demo(_) => Task::done(None),
-    }
-}
-
 fn contrib_task(app: &Komble) -> Task<Option<bool>> {
     match &app.backend {
         Backend::Real(ctx) => Task::perform(system::system_check(ctx.clone()), |r| {
@@ -615,10 +592,15 @@ fn contrib_task(app: &Komble) -> Task<Option<bool>> {
 // ---------------------------------------------------------------------------
 
 /// The page opened (Updates.svelte `onMount`): a check, and what a restart
-/// would finish.
+/// would finish (ops' `RestartState`: a kernel updated by anyone).
 pub fn open(app: &mut Komble) -> Task<Message> {
-    let restart = restart_task(&app.backend).map(|r| wrap(Msg::RestartState(r)));
+    let restart = app.op(Op::RestartState);
     Task::batch([check(app), restart])
+}
+
+/// Run `op`, then send `after` when it is over (whatever came of it).
+fn then(app: &mut Komble, op: Op, after: After) -> Task<Message> {
+    app.op(Op::Then(Box::new(op), Box::new(wrap(Msg::After(after)))))
 }
 
 fn check(app: &mut Komble) -> Task<Message> {
@@ -646,43 +628,46 @@ fn next(app: &mut Komble) -> Task<Message> {
         u.fixing_contrib = false;
         return Task::none();
     };
-    let after = |a: After| Some(wrap(Msg::After(a)));
     match job {
-        Job::AppImage(u) => ops::update_appimage(
+        Job::AppImage(u) => then(
             app,
-            u.id,
-            u.name,
-            u.latest,
-            after(After::AppImage { next: true }),
+            Op::UpdateAppImage {
+                id: u.id,
+                name: u.name,
+                latest: u.latest,
+            },
+            After::AppImage { next: true },
         ),
         Job::EepAll => {
             app.updates.eep_working = true;
-            let list: Vec<(String, String)> = app
+            let list = app
                 .updates
                 .info
                 .eep
                 .iter()
-                .map(|u| (u.id.clone(), u.name.clone()))
+                .map(|u| EepApp {
+                    eep: u.id.clone(),
+                    name: u.name.clone(),
+                })
                 .collect();
-            ops::eep(
+            then(
                 app,
-                ops::EepVerb::Update,
-                list,
-                after(After::Eep { next: true }),
+                Op::Eep(EepVerb::Update, list),
+                After::Eep { next: true },
             )
         }
         Job::FirstParty { pkg, latest } => {
             app.updates.ewe_working = true;
-            ops::install_first_party(app, pkg, latest, after(After::Next))
+            then(app, Op::InstallFirstParty { pkg, latest }, After::Next)
         }
         Job::Ewe => {
             app.updates.ewe_working = true;
             app.updates.ewe_log.clear();
-            ops::update_ewe(app, after(After::Next))
+            then(app, Op::UpdateEwe, After::Next)
         }
         Job::System { repo, aur } => {
             app.updates.working = true;
-            ops::upgrade_system(app, repo, aur, after(After::Next))
+            then(app, Op::UpgradeSystem { repo, aur }, After::Next)
         }
         Job::RefreshLists => {
             app.updates.working = true;
@@ -696,7 +681,7 @@ fn next(app: &mut Komble) -> Task<Message> {
         }
         Job::Contrib => {
             app.updates.fixing_contrib = true;
-            ops::install_pacman_contrib(app, after(After::Contrib))
+            then(app, Op::InstallPacmanContrib, After::Contrib)
         }
         Job::Check => check(app).chain(Task::done(wrap(Msg::After(After::Next)))),
     }
@@ -750,7 +735,7 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             u.ai_versions.clear();
             app.store.updates_count = app.updates.count();
             // nudge the bar to look again, so its count moves with this one
-            ops::poke_updates(app)
+            app.op(Op::PokeShell)
         }
         Msg::RefreshLists => {
             if app.updates.busy_any() {
@@ -758,20 +743,14 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             }
             run(app, vec![Job::RefreshLists, Job::Check])
         }
-        Msg::Refreshed(r) => {
-            match r {
-                Ok(_) => {
-                    app.toasts
-                        .push(toast("Refreshed the package lists").success());
-                }
-                Err(e) => {
-                    app.toasts.push(toast(e).danger());
-                    // nothing to check after a failure
-                    app.updates.queue.retain(|j| *j != Job::Check);
-                }
+        Msg::Refreshed(r) => match r {
+            Ok(_) => app.say("Refreshed the package lists", Say::Success, None),
+            Err(e) => {
+                // nothing to check after a failure
+                app.updates.queue.retain(|j| *j != Job::Check);
+                app.say(e, Say::Error, None)
             }
-            Task::none()
-        }
+        },
         Msg::UpdateAll => {
             if app.updates.busy_any() {
                 return Task::none();
@@ -809,7 +788,7 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             jobs.push(Job::Check);
             run(app, jobs)
         }
-        Msg::UpdateInTerminal => ops::update_ewe_in_terminal(app, None),
+        Msg::UpdateInTerminal => app.op(Op::UpdateEweInTerminal),
         Msg::UpdateSystem => {
             if app.updates.busy_any() {
                 return Task::none();
@@ -831,11 +810,16 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             let Some(u) = app.updates.info.eep.iter().find(|u| u.id == id).cloned() else {
                 return Task::none();
             };
-            ops::eep(
+            then(
                 app,
-                ops::EepVerb::Update,
-                vec![(u.id, u.name)],
-                Some(wrap(Msg::After(After::Eep { next: false }))),
+                Op::Eep(
+                    EepVerb::Update,
+                    vec![EepApp {
+                        eep: u.id,
+                        name: u.name,
+                    }],
+                ),
+                After::Eep { next: false },
             )
         }
         Msg::UpdateAppImage(id) => {
@@ -849,12 +833,14 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             else {
                 return Task::none();
             };
-            ops::update_appimage(
+            then(
                 app,
-                u.id,
-                u.name,
-                u.latest,
-                Some(wrap(Msg::After(After::AppImage { next: false }))),
+                Op::UpdateAppImage {
+                    id: u.id,
+                    name: u.name,
+                    latest: u.latest,
+                },
+                After::AppImage { next: false },
             )
         }
         Msg::InstallContrib => {
@@ -863,15 +849,11 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             }
             run(app, vec![Job::Contrib, Job::Check])
         }
-        Msg::Restart => {
-            let Some(r) = app.updates.restart.clone() else {
-                return Task::none();
-            };
-            if r.level == "shell" {
-                app.updates.restart = None;
-            }
-            ops::restart(app, r.level, None)
-        }
+        Msg::Restart => match app.store.restart_need.clone() {
+            // ops' answer clears a shell restart once it went through
+            Some(r) => app.op(Op::Restart(r.level)),
+            None => Task::none(),
+        },
         Msg::EepRead(l) => {
             app.updates.info.eep = l;
             app.store.updates_count = app.updates.count();
@@ -882,14 +864,20 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             app.store.updates_count = app.updates.count();
             Task::none()
         }
-        Msg::RestartState(r) => {
-            if app.updates.restart.is_none() {
-                app.updates.restart = r;
+        Msg::DesktopFailed(needs_terminal) => {
+            let u = &mut app.updates;
+            if needs_terminal {
+                u.ewe_needs_terminal = true;
             }
-            Task::none()
-        }
-        Msg::NeedsTerminal => {
-            app.updates.ewe_needs_terminal = true;
+            // updateDesktop's one try: its other steps go, and so does the
+            // system upgrade it would have run for [ewe] (Update all still
+            // runs its own)
+            let all = u.updating_all;
+            u.queue.retain(|j| match j {
+                Job::FirstParty { .. } | Job::Ewe => false,
+                Job::System { .. } => all,
+                _ => true,
+            });
             Task::none()
         }
         Msg::Block(b, near) => {
@@ -1051,12 +1039,13 @@ pub fn scene(app: &mut Komble, scene: &str) -> Task<Message> {
             u.info.packages.retain(|p| p.source == "aur");
         }
         "updates-restart" => {
-            u.restart = Some(Restart {
+            app.store.restart_need = Some(crate::model::store::Restart {
                 level: "reboot".into(),
                 reasons: vec![
                     "linux 7.2.6 is installed; 7.2.5 is running".into(),
                     "nvidia-open was rebuilt for it".into(),
                 ],
+                packages: vec!["linux".into()],
             });
         }
         "updates-busy" => {

@@ -12,8 +12,6 @@ pub mod app;
 pub mod aur_shots;
 pub mod model;
 pub mod ops;
-/// The ops slice's calls, until the merge (`ops.rs` replaces it).
-pub mod ops_shim;
 pub mod services;
 pub mod view;
 

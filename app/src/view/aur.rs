@@ -3,30 +3,33 @@
 //! walk a restore's queue of AUR apps, and install a package file.
 //!
 //! Its messages ([`AurMsg`]) arrive in one arm of `Message`; [`update`] runs
-//! them. Other pages open a review with [`review`] (`Op::Review`, For you's
-//! queues). Everything that installs goes through `services::ops_shim` until
-//! the ops slice's API takes it over.
+//! them. Other pages open a review with [`review`] (ops' `Op::Review`, For
+//! you's queues). The build and the package file are ops' (`Op::AurBuild`,
+//! `Op::InstallFile`), whose answers come back as [`AurMsg::Built`] and
+//! [`AurMsg::LocalInstalled`].
 
 use std::path::PathBuf;
 use std::time::Duration;
 
+use ewe::iced::Pixels;
 use ewe::iced::widget::{
     Column, Row, column, container, rich_text, row, scrollable, space, span, text,
 };
-use ewe::iced::{Pixels, widget::Id};
 use ewe::prelude::*;
 use ewe::theme::{Container, Text as TextClass};
 use ewe::widget::{
     Variant, badge, button, checkbox, header_bar, icon_button, inline_alert, search_field, spinner,
-    text_field, toast,
+    text_field,
 };
 use komble_core::pacman::AurMeta;
 
 use super::Layout;
+use super::parts::{group, page, well};
 use super::style;
 use crate::app::{Komble, Message};
 use crate::model::Page;
 use crate::model::aur::{AurHit, SEARCH_PAUSE_MS, SHOWN, short_key};
+use crate::ops::{Op, Say};
 
 /// The page's scroll box (the `-end` scenes scroll it to the bottom).
 pub const PAGE: &str = "aur-page";
@@ -126,19 +129,15 @@ pub fn update(app: &mut Komble, m: AurMsg) -> Task<Message> {
             })
         }
         AurMsg::Search(seq) => search(app, seq),
-        AurMsg::Found(seq, r) => {
-            if let Some(e) = app.aur.found(seq, r) {
-                app.toasts.push(danger(&e));
-            }
-            Task::none()
-        }
+        AurMsg::Found(seq, r) => match app.aur.found(seq, r) {
+            Some(e) => app.say(one_line(&e), Say::Error, None),
+            None => Task::none(),
+        },
         AurMsg::Review(name) => start_review(app, name),
-        AurMsg::Pkgbuild(name, r) => {
-            if let Some(e) = app.aur.pkgbuild_read(&name, r) {
-                app.toasts.push(danger(&e));
-            }
-            Task::none()
-        }
+        AurMsg::Pkgbuild(name, r) => match app.aur.pkgbuild_read(&name, r) {
+            Some(e) => app.say(one_line(&e), Say::Error, None),
+            None => Task::none(),
+        },
         AurMsg::Meta(name, meta) => {
             app.aur.meta_read(&name, meta);
             Task::none()
@@ -154,25 +153,19 @@ pub fn update(app: &mut Komble, m: AurMsg) -> Task<Message> {
             Task::none()
         }
         AurMsg::Build => match app.aur.start_build() {
-            Some((name, skip)) => {
-                let n = name.clone();
-                app.backend
-                    .aur_install(name, skip)
-                    .map(move |r| msg(AurMsg::Built(n.clone(), r)))
-            }
+            Some((pkg, skip_pgp)) => app.op(Op::AurBuild { pkg, skip_pgp }),
             None => Task::none(),
         },
         AurMsg::Built(name, r) => {
             let next = app.aur.built(&name, &r);
-            let note = match &r {
-                Ok(_) => success(&format!("Installed **{name}**")),
-                Err(e) => danger(e),
+            let said = match &r {
+                Ok(_) => app.say(format!("Installed **{name}**"), Say::Success, None),
+                Err(e) => app.say(one_line(e), Say::Error, None),
             };
-            app.toasts.push(note);
             let refresh = refresh(app, r.is_ok());
             match next {
-                Some(n) => Task::batch([refresh, open_review(app, n)]),
-                None => refresh,
+                Some(n) => Task::batch([said, refresh, open_review(app, n)]),
+                None => Task::batch([said, refresh]),
             }
         }
         AurMsg::ToggleLog => {
@@ -212,22 +205,18 @@ pub fn update(app: &mut Komble, m: AurMsg) -> Task<Message> {
                 return Task::none();
             }
             app.aur.installing_local = true;
-            app.backend
-                .install_package_file(app.aur.local_path.clone())
-                .map(|r| msg(AurMsg::LocalInstalled(r)))
+            app.op(Op::InstallFile(app.aur.local_path.clone()))
         }
         AurMsg::LocalInstalled(r) => {
             app.aur.installing_local = false;
-            match &r {
+            let said = match &r {
                 Ok(_) => {
-                    app.toasts.push(success("Installed the package"));
                     app.aur.local_path.clear();
+                    app.say("Installed the package", Say::Success, None)
                 }
-                Err(e) => {
-                    app.toasts.push(danger(e));
-                }
-            }
-            refresh(app, r.is_ok())
+                Err(e) => app.say(one_line(e), Say::Error, None),
+            };
+            Task::batch([said, refresh(app, r.is_ok())])
         }
     }
 }
@@ -258,30 +247,10 @@ pub fn event(app: &mut Komble, e: &crate::services::events::Event) {
     }
 }
 
-// ── toasts (Toasts.svelte: the glyph per tone, the close button, 8 s for an error) ──
-
-/// HTML collapses a message's line breaks into spaces; the toast is one line.
-fn one_line(m: &str) -> String {
+/// HTML collapses a message's line breaks into spaces: a makepkg failure's
+/// toast is one line (ops' `say` puts it in a toast).
+pub(crate) fn one_line(m: &str) -> String {
     m.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-pub(crate) fn success(m: &str) -> ewe::widget::Toast<Message> {
-    toast(one_line(m))
-        .icon("check-circle-2")
-        .tone(Tone::Success)
-        .close_button(true)
-}
-
-pub(crate) fn danger(m: &str) -> ewe::widget::Toast<Message> {
-    toast(one_line(m))
-        .icon("alert-circle")
-        .tone(Tone::Danger)
-        .timeout(Duration::from_secs(8)) // ewe-lint: allow (Toasts.svelte: 8 s for an error)
-        .close_button(true)
-}
-
-pub(crate) fn info(m: &str) -> ewe::widget::Toast<Message> {
-    toast(one_line(m)).icon("info").close_button(true)
 }
 
 // ── the page ─────────────────────────────────────────────────────────────
@@ -310,7 +279,7 @@ pub fn view<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
         blocks.push(review_card(app));
     }
     blocks.push(local_group(app, layout));
-    page(blocks)
+    page(PAGE, blocks)
 }
 
 fn search_group<'a>(app: &'a Komble) -> Element<'a, Message> {
@@ -750,60 +719,5 @@ fn section<'a>(title: &'static str, desc: Option<&'static str>) -> Element<'a, M
     row![space().height(s.control_sm), texts]
         .align_y(Alignment::End)
         .width(Length::Fill)
-        .into()
-}
-
-/// `.ewe-list` in the pane: `surface-overlay`, 1px `border-subtle`, 4px inside
-/// the border, rows 2px apart.
-fn well<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    let t = ewe::theme::tokens();
-    let s = &t.size;
-    container(
-        Column::with_children(rows)
-            .spacing(s.space_xxs)
-            .width(Length::Fill),
-    )
-    .padding(s.space_xs + t.shape.border_1)
-    .width(Length::Fill)
-    .class(Container::List)
-    .into()
-}
-
-/// `.group`: 8px more above it than the page's gap.
-fn group<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    container(content)
-        .padding(Padding {
-            top: s.space_md - s.space_s,
-            ..Padding::ZERO
-        })
-        .width(Length::Fill)
-        .into()
-}
-
-/// `.page`: a reading column at most 720px wide, 24px sides, 32px under,
-/// blocks 8px apart, scrolling.
-fn page<'a>(blocks: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    let s = ewe::theme::tokens().size;
-    let col = Column::with_children(blocks)
-        .spacing(s.space_s)
-        .max_width(s.panel_lg + 5.0 * s.space_lg)
-        .width(Length::Fill);
-    let body = container(col).padding(Padding {
-        top: 0.0,
-        right: s.space_md + s.space_s,
-        bottom: s.space_lg,
-        left: s.space_md + s.space_s,
-    });
-    scrollable(body)
-        .id(Id::new(PAGE))
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new()
-                .width(s.space_xs)
-                .scroller_width(s.space_xs)
-                .margin(s.space_xxs),
-        ))
-        .width(Length::Fill)
-        .height(Length::Fill)
         .into()
 }

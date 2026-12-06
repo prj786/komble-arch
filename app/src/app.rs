@@ -3,11 +3,13 @@
 //! subscriptions and the `--shot=<scene>` scenes. The map is
 //! `docs/KOMBLE-LIBEWE.md` ("Architecture"); the short version:
 //!
-//! - Pages speak their own arm (`Discover(..)`, `ForYou(..)`), the rail
-//!   `Go(page)`, a card `Open(item)` (the app's page) and its button `Ops(..)`
-//!   — the phase-2 seam where installs, updates and removals will run.
+//! - Pages speak their own arm (`Discover(..)`, `ForYou(..)`, `Installed(..)`,
+//!   `Updates(..)`, `Aur(..)`, `Wizard(..)`, `Plugins(..)`, `Prefs(..)`), the
+//!   rail `Go(page)`, a card `Open(item)` (the app's page) and its button
+//!   `Ops(..)`: every install, update and removal runs in `ops.rs`.
 //! - The back end answers in `Reply(..)` (services/backend.rs); its events
-//!   (`install-progress`, `eep-changed`) arrive as `Event(..)`.
+//!   (`install-progress`, `install-log`, `eep-changed`, `ewe-update`) arrive
+//!   as `Event(..)` and go to ops, Updates, the AUR page and the wizard.
 //! - Nothing here touches the disk, the network or a process: every question
 //!   is a `Task`.
 
@@ -17,9 +19,9 @@ use ewe::app::{App, Args, Core, Settings};
 use ewe::iced::{Size, Subscription, Task, window};
 use ewe::prelude::*;
 use ewe::shortcuts::{Shortcut, Shortcuts};
-use ewe::widget::{ToastEvent, Toasts, toast};
+use ewe::widget::{ToastEvent, Toasts};
+use komble_core::Ctx;
 use komble_core::catalog::ReleaseInfo;
-use komble_core::{Ctx, store as kstore};
 use serde_json::Value;
 
 use crate::model::aur::Aur;
@@ -120,8 +122,6 @@ pub enum Message {
     Opened(Result<(), String>),
     /// A second launch (single instance) handed its arguments over.
     Activated(Box<Launch>),
-    /// The settings Komble keeps (`settings.json`): the GitHub token.
-    Settings(Option<String>),
     Painted,
     Shot(ShotStep),
     Rescaled(f32),
@@ -166,8 +166,6 @@ pub struct Komble {
     pub launch: Launch,
     /// A page was asked for at launch: picks never move the window to For you.
     pub routed: bool,
-    /// The personal access token GitHub calls use (Settings).
-    pub github_token: Option<String>,
     /// The window's scale (icons are decoded at device pixels).
     pub scale: f32,
     /// The catalog is in and a frame has not been drawn since: `painted`.
@@ -234,7 +232,6 @@ impl Komble {
             toasts: Toasts::new(),
             launch,
             routed: false,
-            github_token: None,
             scale: 1.0,
             paint_pending: false,
             painted: false,
@@ -546,7 +543,7 @@ impl Komble {
         if item.is_eep() && !item.unavailable.is_empty() {
             d.error = format!("This release can’t install it: {}", item.unavailable);
         }
-        let details = self.backend.details(&item, self.github_token.clone());
+        let details = self.backend.details(&item, self.prefs.saved.token());
         d.loading = asks_details(&item);
         let mut tasks = vec![details.map(|r| Message::Reply(Box::new(r)))];
         if installed && !item.is_eep() {
@@ -744,17 +741,6 @@ impl App for Komble {
         if let Some(scene) = launch.shot.clone() {
             tasks.push(app.scene_start(&scene));
         }
-        if let Backend::Real(ctx) = &app.backend {
-            let ctx = ctx.clone();
-            tasks.push(
-                ewe::desktop::blocking(move || {
-                    kstore::get(&ctx, "settings.json", "githubToken")
-                        .and_then(|v| v.as_str().map(String::from))
-                        .filter(|t| !t.trim().is_empty())
-                })
-                .map(Message::Settings),
-            );
-        }
         tasks.push(crate::ops::start(&app));
         // `komble <file>`: an .AppImage opens the install wizard, a package
         // file the AUR page's installer
@@ -807,12 +793,10 @@ impl App for Komble {
             Message::Link(url) => {
                 ewe::desktop::open(url).map(|r| Message::Opened(r.map_err(|e| e.to_string())))
             }
-            Message::Opened(r) => {
-                if let Err(e) = r {
-                    self.toasts.push(toast(e).danger());
-                }
-                Task::none()
-            }
+            Message::Opened(r) => match r {
+                Err(e) => self.say(e, crate::ops::Say::Error, None),
+                Ok(()) => Task::none(),
+            },
             Message::Activated(l) => {
                 // a second launch: its route, its file, the window raised
                 let file = match l.open.as_deref() {
@@ -820,10 +804,6 @@ impl App for Komble {
                     None => Task::none(),
                 };
                 Task::batch([self.route(&l.route), file])
-            }
-            Message::Settings(t) => {
-                self.github_token = t;
-                Task::none()
             }
             Message::Painted => {
                 if self.paint_pending {

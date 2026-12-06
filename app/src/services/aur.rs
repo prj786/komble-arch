@@ -2,12 +2,11 @@
 //! (services/backend.rs's pattern: [`Backend::Real`] calls komble-core,
 //! [`Backend::Demo`] answers what dev-mock.html answers). Questions only:
 //! the AUR RPC search, a PKGBUILD and its .SRCINFO (read, never run), what
-//! an AppImage file is. The installs are in [`super::ops_shim`].
+//! an AppImage file is. The installs are ops' (`crate::ops`).
 
 use ewe::iced::Task;
+use komble_core::appimage;
 use komble_core::pacman::{self, AurMeta};
-use komble_core::{appimage, store as kstore};
-use serde_json::Value;
 
 use super::backend::Backend;
 use crate::model::aur::AurHit;
@@ -103,19 +102,4 @@ impl Backend {
             Backend::Demo(_) => Task::done(Ok(demo_file_info(&path))),
         }
     }
-
-    /// Where AppImages go (Settings' `appimageDir`; none: the default).
-    pub(crate) fn appimage_dir(&self) -> Option<String> {
-        match self {
-            Backend::Real(ctx) => kstore::get(ctx, "settings.json", "appimageDir")
-                .and_then(|v| v.as_str().map(String::from))
-                .filter(|d| !d.trim().is_empty()),
-            Backend::Demo(_) => None,
-        }
-    }
-}
-
-/// `install_local_appimage`'s answer as the wizard needs it.
-pub(crate) fn unit(r: Result<Value, String>) -> Result<(), String> {
-    r.map(|_| ())
 }

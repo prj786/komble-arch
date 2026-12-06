@@ -500,14 +500,7 @@ fn the_back_ends_events_fill_the_store() {
         }),
     );
     assert_eq!(a.store.progress["brave-bin"].stage, "build");
-    let _ = a.update(
-        &core,
-        Message::Event(Event {
-            name: "install-log".into(),
-            payload: json!({ "id": "brave-bin", "log": "==> Making package" }),
-        }),
-    );
-    assert_eq!(a.store.build_log["brave-bin"], "==> Making package");
+    // the AUR page keeps the open review's build log, Updates update.sh's lines
     let _ = a.update(
         &core,
         Message::Event(Event {
@@ -515,7 +508,7 @@ fn the_back_ends_events_fill_the_store() {
             payload: json!({ "event": "phase", "name": "payload", "status": "ok", "message": "deployed" }),
         }),
     );
-    assert_eq!(a.store.ewe_log, ["payload: ok — deployed"]);
+    assert_eq!(a.updates.ewe_log, ["payload: ok — deployed"]);
 }
 
 #[test]

@@ -122,10 +122,7 @@ pub fn scene(app: &mut Komble, base: &str) -> Option<Task<Message>> {
             app.drag_hover = true;
             Task::none()
         }
-        "drop-other" => {
-            app.toasts.push(aur::info(crate::services::drop::OTHER));
-            Task::none()
-        }
+        "drop-other" => app.say(crate::services::drop::OTHER, crate::ops::Say::Info, None),
         _ => return None,
     };
     Some(t)

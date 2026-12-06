@@ -12,8 +12,8 @@ use ewe::theme::{Container, Text as TextClass};
 use ewe::widget::{Variant, badge, button, header_bar, inline_alert, spinner, tooltip};
 
 use super::Layout;
-use super::foryou::{group, group_head, well};
-use super::installed::{RowSize, busy, compact_empty, page, row_of, row_title, trail, windowed};
+use super::installed::{RowSize, busy, compact_empty, row_of, row_title, trail, windowed};
+use super::parts::{group, group_head, page, well};
 use crate::app::{Komble, Message};
 use crate::model::format::format_bytes;
 use crate::model::names::display_name;
@@ -101,7 +101,7 @@ fn foot_note<'a>(words: &'static str) -> Element<'a, Message> {
 
 /// `.note` under a group: 8px in.
 fn note<'a>(words: &'static str) -> Element<'a, Message> {
-    super::foryou::note(words)
+    super::parts::note(words)
 }
 
 /// `.log`: update.sh's lines in Geist Mono on the sunken surface.
@@ -488,7 +488,7 @@ pub fn view<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
         header = header.action(all.variant(Variant::Primary));
     }
     let mut blocks: Vec<Element<'a, Message>> = vec![header.into()];
-    if let Some(r) = &u.restart {
+    if let Some(r) = &app.store.restart_need {
         // kept until acted on: the restart dialog's "Later" leaves this
         let (title, act) = Updates::restart_words(&r.level);
         blocks.push(
@@ -526,5 +526,5 @@ pub fn view<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
     for (i, g) in groups.into_iter().enumerate() {
         blocks.push(if i == 0 && under_header { g } else { group(g) });
     }
-    page(blocks, false, crate::model::updates::PAGE_ID)
+    page(crate::model::updates::PAGE_ID, blocks)
 }

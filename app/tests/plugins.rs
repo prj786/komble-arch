@@ -139,10 +139,7 @@ fn the_switch_turns_a_plugin_off_through_ewe_plugin() {
         },
     );
     assert!(a.plugins.busy.is_empty());
-    assert_eq!(
-        a.plugins.said,
-        "Turned off **Dock**. The shell is restarting."
-    );
+    assert_eq!(a.ops.said, "Turned off **Dock**. The shell is restarting.");
     // the re-read sees the mock's flipped flag
     let list =
         komble::model::plugins_demo::answer(a.plugins.demo.as_mut().unwrap(), &Call::List).unwrap();
@@ -296,7 +293,7 @@ fn options_are_written_once_they_settle_one_after_another() {
             result: Ok("{}".into()),
         },
     );
-    assert_eq!(a.plugins.said, "Saved **In the bar** for System monitor");
+    assert_eq!(a.ops.said, "Saved **In the bar** for System monitor");
     assert_eq!(
         last_call(&a),
         Some(&Call::Set {
@@ -651,7 +648,7 @@ fn settings_shows_the_checks_and_saves_the_copy() {
     let saved = a.prefs.draft.clone();
     let _ = a.update(&core, Message::Prefs(settings::Msg::Saved(Ok(saved))));
     assert_eq!(
-        a.github_token.as_deref(),
+        a.prefs.saved.token().as_deref(),
         Some("ghp_abc"),
         "GitHub calls use it"
     );

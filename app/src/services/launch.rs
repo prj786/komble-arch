@@ -24,8 +24,8 @@ pub enum Route {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Launch {
     pub route: Route,
-    /// An .AppImage (the install wizard) or a pacman package file (the AUR /
-    /// local install view): phase 2 opens them.
+    /// An .AppImage (the install wizard) or a pacman package file (the AUR
+    /// page's installer): `view::wizard::open` takes it.
     pub open: Option<String>,
     /// `--shot=<scene>` (scripts/shot.sh).
     pub shot: Option<String>,

@@ -250,7 +250,7 @@ fn option_row<'a>(
 
 /// A sheet's list well: `surface-overlay` (`.ewe-sheet .ewe-list`).
 fn list<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-    super::plugins::well(rows)
+    super::parts::well(rows)
 }
 
 /// A choice option's select: sized to its value, 112–280px.

@@ -8,21 +8,21 @@
 //! Taking an app away keeps Komble's own ways: eep's own apps through eep; an
 //! AppImage Komble installed by Komble; a package with pacman, except ewe's own
 //! (it comes with ewe: nothing to remove); anything else eep only found is
-//! hidden, not uninstalled (`eep remove sys-…`). The removals are the ops
-//! slice's (`crate::ops_shim`, the lead's `crate::ops` after the merge).
+//! hidden, not uninstalled (`eep remove sys-…`). The removals are ops'
+//! (`crate::ops`): their busy state (`store.busy_pkgs`, `eep_busy`,
+//! `removing`, `fixing`) is what the tiles and rows read.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use ewe::iced::Task;
-use ewe::widget::toast;
 use komble_core::{appimage, eep, first_party, needs, pacman};
 use serde_json::{Value, json};
 
 use crate::app::{Komble, Message};
 use crate::model::Page;
 use crate::model::demo::Demo;
-use crate::ops_shim as ops;
+use crate::ops::{self, EepVerb, Op, Say};
 use crate::services::backend::{Backend, Need};
 
 // ---------------------------------------------------------------------------
@@ -209,8 +209,6 @@ pub struct Installed {
     pub seq: u64,
     /// What the lists were read for (the store's sets): read again when they move.
     pub seen: Option<u64>,
-    /// AppImages being removed (Installed.svelte `removingAi`).
-    pub removing: HashSet<String>,
     /// The tile being started ("Opening…").
     pub opening: Option<String>,
     pub menu: Option<TileMenu>,
@@ -224,8 +222,6 @@ pub struct Installed {
     pub timer: u64,
     /// What each installed app still needs (needs.rs), by its key.
     pub needs: HashMap<String, Vec<Need>>,
-    /// The need being fixed (its id).
-    pub fixing: Option<String>,
     /// The blocks of a long list that are near the view (built; the rest
     /// are spaces as tall as their rows: `view::installed::windowed`).
     pub blocks: std::collections::HashSet<usize>,
@@ -255,8 +251,8 @@ pub enum Msg {
     Confirm(String),
     /// The 4 s are over (timer `n`).
     Disarm(u64),
-    /// An AppImage's removal ended.
-    Removed(String),
+    /// An AppImage's removal ended: the lists again.
+    Removed,
     /// A need's one-click fix: (need id, app name).
     Fix(String, String),
     Fixed,
@@ -481,7 +477,7 @@ impl Installed {
         {
             // an AppImage Komble installed: Komble removes it
             let update = app.updates.appimages().iter().any(|u| u.id == ai);
-            let removing = self.removing.contains(ai);
+            let removing = st.removing.contains(ai);
             t.line = if update {
                 "Update available"
             } else {
@@ -807,18 +803,19 @@ fn arm_timer(app: &mut Komble) -> Task<Message> {
     })
 }
 
-/// Take an app away through the ops slice (removing an AppImage keeps its
-/// tile "Removing…" until the operation ends).
+/// Take an app away through ops (removing an AppImage keeps its tile
+/// "Removing…" until the operation ends: `store.removing`).
 fn take_away(app: &mut Komble, what: TakeAway) -> Task<Message> {
-    match what {
-        TakeAway::Eep { id, name } => ops::eep(app, ops::EepVerb::Remove, vec![(id, name)], None),
-        TakeAway::Hide { id, name } => ops::eep(app, ops::EepVerb::Hide, vec![(id, name)], None),
-        TakeAway::Package { pkg, name } => ops::remove_package(app, pkg, name, None),
-        TakeAway::AppImage { id, name } => {
-            app.installed.removing.insert(id.clone());
-            ops::remove_appimage(app, id.clone(), name, Some(wrap(Msg::Removed(id))))
-        }
-    }
+    let op = match what {
+        TakeAway::Eep { id, name } => Op::Eep(EepVerb::Remove, vec![ops::EepApp { eep: id, name }]),
+        TakeAway::Hide { id, name } => Op::Eep(EepVerb::Hide, vec![ops::EepApp { eep: id, name }]),
+        TakeAway::Package { pkg, name } => Op::RemovePackage { pkg, name },
+        TakeAway::AppImage { id, name } => Op::Then(
+            Box::new(Op::RemoveAppImage { id, name }),
+            Box::new(wrap(Msg::Removed)),
+        ),
+    };
+    app.op(op)
 }
 
 pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
@@ -858,8 +855,8 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
                 return Task::none();
             }
             if t.cli {
-                app.toasts.push(toast(cli_words(&t.name)));
-                return Task::none();
+                let words = cli_words(&t.name);
+                return app.say(words, Say::Info, None);
             }
             app.installed.opening = Some(key.clone());
             start(&app.backend, key.clone()).map(move |r| wrap(Msg::Started(key.clone(), r)))
@@ -868,10 +865,10 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             if app.installed.opening.as_deref() == Some(&key) {
                 app.installed.opening = None;
             }
-            if let Err(e) = r {
-                app.toasts.push(toast(e).danger());
+            match r {
+                Err(e) => app.say(e, Say::Error, None),
+                Ok(()) => Task::none(),
             }
-            Task::none()
         }
         Msg::Hover(key, over) => {
             let h = &mut app.installed.hovered;
@@ -962,15 +959,11 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             }
             Task::none()
         }
-        Msg::Removed(id) => {
-            app.installed.removing.remove(&id);
-            load(app)
-        }
+        Msg::Removed => load(app),
         Msg::Fix(need, name) => {
-            if app.installed.fixing.is_some() {
+            if app.store.fixing.is_some() {
                 return Task::none();
             }
-            app.installed.fixing = Some(need.clone());
             // what needs.rs knows the app by (read again after)
             let key = app
                 .installed
@@ -979,7 +972,14 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
                 .find(|(_, list)| list.iter().any(|n| n.id == need))
                 .map(|(k, _)| k.clone())
                 .unwrap_or_default();
-            ops::fix_need(app, need, name, key, Some(wrap(Msg::Fixed)))
+            app.op(Op::Then(
+                Box::new(Op::FixNeed {
+                    need,
+                    app: name,
+                    key,
+                }),
+                Box::new(wrap(Msg::Fixed)),
+            ))
         }
         Msg::Block(b, near) => {
             let blocks = &mut app.installed.blocks;
@@ -991,7 +991,6 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             Task::none()
         }
         Msg::Fixed => {
-            app.installed.fixing = None;
             let keys = app.installed.need_keys();
             read_needs(&app.backend, keys).map(|n| wrap(Msg::Needs(n)))
         }
@@ -1001,7 +1000,7 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
 /// A `--shot` scene's clicks, once the lists are in: `toast-error` starts the
 /// first tile (the mock's eep fails), `installed-menu[-armed]` opens Obsidian's
 /// ⋯ menu (and presses Remove once), `installed-busy` shows each kind of
-/// work in flight (what the ops slice's busy sets will say).
+/// work in flight (the busy sets ops keeps in `Store`).
 pub fn scene(app: &mut Komble, scene: &str) -> Task<Message> {
     let tiles = app.installed.tiles(app);
     match scene {
@@ -1028,7 +1027,7 @@ pub fn scene(app: &mut Komble, scene: &str) -> Task<Message> {
             ewe::iced::widget::operation::snap_to_end(PAGE_ID)
         }
         "installed-busy" => {
-            app.installed.removing.insert("obsidian".into());
+            app.store.removing.insert("obsidian".into());
             app.store.busy_pkgs.insert("slack-desktop-wayland".into());
             app.store.busy_pkgs.insert("yt-dlp".into());
             app.store

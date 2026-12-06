@@ -12,6 +12,7 @@ pub mod discover;
 pub mod foryou;
 pub mod icon;
 pub mod installed;
+pub mod parts;
 pub mod plugin_sheet;
 pub mod plugins;
 pub mod rail;

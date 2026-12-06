@@ -8,5 +8,4 @@ pub mod drop;
 pub mod events;
 pub mod icons;
 pub mod launch;
-pub mod ops_shim;
 pub mod trace;

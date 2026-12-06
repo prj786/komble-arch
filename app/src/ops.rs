@@ -26,6 +26,9 @@
 //! | `RemovePackage{pkg,name}`, `RemoveAppImage{id,name}`, `UpdateAppImage{id,name,latest}` | Installed's and Updates' rows |
 //! | `UpgradeSystem{repo,aur}` | Updates' `systemUpgradeAll`: `-Syu` with pacman's question as the conflict dialog, then the AUR rebuilds, then the restart dialog |
 //! | `RestartState`, `Restart(kind)`, `PokeShell` | Updates' `restartState()` on open, its alert's button, `pokeShellUpdates()` after its check |
+//! | `InstallFirstParty{pkg,latest}`, `UpdateEwe`, `UpdateEweInTerminal`, `InstallPacmanContrib` | Updates' desktop steps (a failure sends `updates::Msg::DesktopFailed`, "needs-terminal" included) and its pacman-contrib fix |
+//! | `AurBuild{pkg,skip_pgp}`, `InstallFile(path)`, `InstallLocalAppImage{..}` | the AUR page's build and package file, the wizard's install: the answer goes back as `AurMsg::Built`, `AurMsg::LocalInstalled`, `WizardMsg::Installed` |
+//! | `InstallPlugin{id,ok}`, `InstallFuse2` | Plugins' Install (missing packages through pacman first) → `plugins::Msg::Ran`; Settings' fix → `settings::Msg::FuseDone` |
 //! | `Then(op, msg)` | run `op`, then send `msg` when it is over, whatever came of it (Updates' "check again") |
 //!
 //! Nothing here runs a transaction in a test or a `--shot`: [`Backend::Demo`]
@@ -43,14 +46,15 @@ use ewe::iced::{Subscription, Task, window};
 use ewe::prelude::Tone;
 use ewe::widget::{ToastId, toast};
 use komble_core::catalog::CatalogItem;
+use komble_core::first_party;
 use komble_core::{Ctx, appimage, catalog, eep, needs, notify, pacman, picks, util};
-use komble_core::{first_party, store as kstore};
 use serde_json::{Value, json};
 
 use crate::app::{Komble, Message};
 use crate::model::demo::Demo;
 use crate::model::format::format_bytes;
 use crate::model::foryou::pick_rows;
+use crate::model::names::display_name;
 use crate::model::store::{Progress, Restart};
 use crate::model::{Item, Page};
 use crate::services::backend::Backend;
@@ -154,6 +158,40 @@ pub enum Op {
     /// Nudge the bar's updates indicator to count again now (Updates' check:
     /// "its count moves with this one"). Every privileged run pokes it itself.
     PokeShell,
+    /// Updates' first-party step: a desktop app from its GitHub release.
+    InstallFirstParty {
+        pkg: String,
+        latest: String,
+    },
+    /// Updates' desktop step for a git or tarball ewe (update.sh, its
+    /// `ewe-update` lines Updates' log).
+    UpdateEwe,
+    /// "Update in a terminal…": update.sh where sudo can ask.
+    UpdateEweInTerminal,
+    /// Updates' one-click fix: pacman-contrib (checkupdates).
+    InstallPacmanContrib,
+    /// Settings' one-click fix: fuse2 (the answer: `settings::Msg::FuseDone`).
+    InstallFuse2,
+    /// The AUR page: clone, makepkg as the person, install — only after its
+    /// PKGBUILD review (the answer: `AurMsg::Built`).
+    AurBuild {
+        pkg: String,
+        skip_pgp: bool,
+    },
+    /// The AUR page's package file, `pacman -U` (the answer: `AurMsg::LocalInstalled`).
+    InstallFile(String),
+    /// The wizard: a local AppImage as `name` (the answer: `WizardMsg::Installed`).
+    InstallLocalAppImage {
+        path: String,
+        name: String,
+        version: String,
+    },
+    /// Plugins' Install: a plugin from ewe, its missing packages through
+    /// pacman first (the answer: `plugins::Msg::Ran` with `ok`, its toast).
+    InstallPlugin {
+        id: String,
+        ok: Option<String>,
+    },
     /// Run an op, then send the message when it is over.
     Then(Box<Op>, Box<Message>),
     // ---- the dialogs ----
@@ -261,12 +299,76 @@ pub enum Done {
         then: Then,
     },
     RestartState(Result<Value, String>),
+    /// One of Updates' desktop steps.
+    Desktop {
+        step: DesktopStep,
+        result: Result<Value, String>,
+        then: Then,
+    },
+    /// pacman-contrib installed (or not).
+    Contrib {
+        result: Result<Value, String>,
+        then: Then,
+    },
+    /// A page's own transaction: the answer goes back to the page.
+    Page {
+        to: Back,
+        result: Result<Value, String>,
+    },
     Restarted {
         kind: String,
         /// From the dialog (it says "Restarting the shell…").
         dialog: bool,
         result: Result<Value, String>,
     },
+}
+
+/// Updates' desktop steps (Updates.svelte `updateDesktop`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesktopStep {
+    FirstParty { pkg: String, latest: String },
+    Ewe,
+    Terminal,
+}
+
+/// Where a page's own transaction answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Back {
+    /// `AurMsg::Built(pkg, ..)`.
+    AurBuilt(String),
+    /// `AurMsg::LocalInstalled`.
+    File,
+    /// `WizardMsg::Installed`.
+    LocalAppImage,
+    /// `plugins::Msg::Ran { ok, .. }`.
+    Plugin(Option<String>),
+    /// `settings::Msg::FuseDone`.
+    Fuse2,
+}
+
+impl Back {
+    fn message(self, result: Result<Value, String>) -> Message {
+        use crate::view::aur::AurMsg;
+        use crate::view::wizard::WizardMsg;
+        // the core's words: a pacman / makepkg log, eep's or ewe-plugin's answer
+        let text = |r: Result<Value, String>| {
+            r.map(|v| match v {
+                Value::String(s) => s,
+                Value::Null => String::new(),
+                v => v.to_string(),
+            })
+        };
+        match self {
+            Back::AurBuilt(pkg) => Message::Aur(AurMsg::Built(pkg, text(result))),
+            Back::File => Message::Aur(AurMsg::LocalInstalled(text(result))),
+            Back::LocalAppImage => Message::Wizard(WizardMsg::Installed(result.map(|_| ()))),
+            Back::Plugin(ok) => Message::Plugins(crate::model::plugins::Msg::Ran {
+                ok,
+                result: text(result),
+            }),
+            Back::Fuse2 => Message::Prefs(crate::model::settings::Msg::FuseDone(text(result))),
+        }
+    }
 }
 
 /// The dialog over the window.
@@ -296,6 +398,18 @@ pub struct Ops {
     pub windowless: bool,
     /// …and a transaction goes on: the process stays until it is done.
     pub lingering: bool,
+    /// The last toast's words (`**bold**` and all: a test reads them whole).
+    pub said: String,
+    /// What the pages asked for lately, oldest first (the last 32: tests, a
+    /// bug report) — "remove_package yt-dlp", "eep Update firefox,libreoffice".
+    pub asked: Vec<String>,
+}
+
+impl Ops {
+    /// What was asked for since the last look (tests).
+    pub fn take_asked(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.asked)
+    }
 }
 
 /// One transaction: what komble-core runs, or the stand-in answers.
@@ -322,11 +436,83 @@ pub enum Job {
     RestartAction(String),
     FixNeed(String),
     DismissPick(Option<String>),
+    EweUpdate,
+    EweUpdateTerminal,
+    PacmanContrib,
+    Fuse2,
+    AurBuild {
+        pkg: String,
+        skip_pgp: bool,
+    },
+    InstallFile(String),
+    InstallLocalAppImage {
+        path: String,
+        name: String,
+        version: String,
+    },
+    InstallPlugin(String),
+}
+
+/// What a transaction takes from Settings (settings.json, read at the start
+/// and on Save: `app.prefs.saved`).
+#[derive(Debug, Clone, Default)]
+struct Knobs {
+    token: Option<String>,
+    /// Where AppImages go (`appimageDir`; none: the default).
+    dir: Option<String>,
 }
 
 const NO_RELEASE: &str =
     "No installable release found for this app. Try its download page instead.";
 const PASSWORD: &str = "You may be asked for your password…";
+
+impl Op {
+    /// What a page asked for, as the journal (`Ops::asked`) says it; `None`
+    /// for the ops' own messages.
+    fn label(&self) -> Option<String> {
+        let eep = |verb: &EepVerb, apps: &[EepApp]| {
+            let ids: Vec<&str> = apps.iter().map(|a| a.eep.as_str()).collect();
+            format!("eep {verb:?} {}", ids.join(","))
+        };
+        Some(match self {
+            Op::Install(i) | Op::InstallCurated(i) => format!("install {}", i.id),
+            Op::Update(i) => format!("update {}", i.id),
+            Op::Remove(i) => format!("remove {}", i.id),
+            Op::Review(p) => format!("review {p}"),
+            Op::InstallPick(p, src) => format!("install_pick {p} {src}"),
+            Op::DismissPick(p) => format!("dismiss_pick {}", p.as_deref().unwrap_or("*")),
+            Op::InstallMissing => "install_missing".into(),
+            Op::InstallManifest(n) => format!("install_manifest {n}"),
+            Op::FixNeed { need, .. } => format!("fix_need {need}"),
+            Op::Eep(verb, apps) => eep(verb, apps),
+            Op::RemovePackage { pkg, .. } => format!("remove_package {pkg}"),
+            Op::RemoveAppImage { id, .. } => format!("remove_appimage {id}"),
+            Op::UpdateAppImage { id, .. } => format!("update_appimage {id}"),
+            Op::UpgradeSystem { repo, aur } => format!("upgrade_system repo={repo} aur={aur}"),
+            Op::RestartState => "restart_state".into(),
+            Op::Restart(kind) => format!("restart {kind}"),
+            Op::InstallFirstParty { pkg, .. } => format!("install_first_party {pkg}"),
+            Op::UpdateEwe => "update_ewe".into(),
+            Op::UpdateEweInTerminal => "update_ewe_in_terminal".into(),
+            Op::InstallPacmanContrib => "install_pacman_contrib".into(),
+            Op::InstallFuse2 => "install_fuse2".into(),
+            Op::AurBuild { pkg, skip_pgp } => format!("aur_build {pkg} skip_pgp={skip_pgp}"),
+            Op::InstallFile(path) => format!("install_file {path}"),
+            Op::InstallLocalAppImage { path, .. } => format!("install_local_appimage {path}"),
+            Op::InstallPlugin { id, .. } => format!("install_plugin {id}"),
+            Op::PokeShell
+            | Op::Then(..)
+            | Op::Conflict(_)
+            | Op::RestartNow
+            | Op::RestartLater
+            | Op::Done(_)
+            | Op::ToastOut(_)
+            | Op::CheckUpdates
+            | Op::Checked(_)
+            | Op::Linger => return None,
+        })
+    }
+}
 
 fn finish(then: Then) -> Task<Message> {
     then.map_or_else(Task::none, |m| Task::done(*m))
@@ -356,6 +542,7 @@ impl Komble {
     /// "…" is something still going on: a spinner instead of the icon.
     pub fn say(&mut self, words: impl Into<String>, tone: Say, ms: Option<u64>) -> Task<Message> {
         let words = words.into();
+        self.ops.said = words.clone();
         let ms = ms.unwrap_or(if tone == Say::Error { 8000 } else { 5000 });
         let ongoing = tone == Say::Info && words.trim_end().ends_with('…');
         let t = toast(words).close_button(true);
@@ -384,6 +571,13 @@ impl Komble {
     }
 
     fn run(&mut self, op: Op, then: Then) -> Task<Message> {
+        if let Some(l) = op.label() {
+            let asked = &mut self.ops.asked;
+            asked.push(l);
+            if asked.len() > 32 {
+                asked.remove(0);
+            }
+        }
         match op {
             Op::Then(op, m) => self.run(*op, Some(m)),
             Op::Install(item) => self.install(*item, false, then),
@@ -478,6 +672,83 @@ impl Komble {
                 };
                 Task::batch([poke, finish(then)])
             }
+            Op::InstallFirstParty { pkg, latest } => {
+                let name = display_name(&pkg);
+                let say = self.say(format!("Updating **{name}** to {latest}…"), Say::Info, None);
+                let step = DesktopStep::FirstParty {
+                    pkg: pkg.clone(),
+                    latest,
+                };
+                let run = self.job(Job::InstallPackage { pkg, ewe: true }, move |result| {
+                    Done::Desktop { step, result, then }
+                });
+                Task::batch([say, run])
+            }
+            Op::UpdateEwe => {
+                let say = self.say("Updating the ewe desktop…", Say::Info, None);
+                let run = self.job(Job::EweUpdate, move |result| Done::Desktop {
+                    step: DesktopStep::Ewe,
+                    result,
+                    then,
+                });
+                Task::batch([say, run])
+            }
+            Op::UpdateEweInTerminal => {
+                self.job(Job::EweUpdateTerminal, move |result| Done::Desktop {
+                    step: DesktopStep::Terminal,
+                    result,
+                    then,
+                })
+            }
+            Op::InstallPacmanContrib => {
+                let say = self.say(
+                    format!("Installing **pacman-contrib**. {PASSWORD}"),
+                    Say::Info,
+                    None,
+                );
+                let run = self.job(Job::PacmanContrib, move |result| Done::Contrib {
+                    result,
+                    then,
+                });
+                Task::batch([say, run])
+            }
+            Op::InstallFuse2 => self.page_job(Job::Fuse2, Back::Fuse2, then),
+            Op::AurBuild { pkg, skip_pgp } => self.page_job(
+                Job::AurBuild {
+                    pkg: pkg.clone(),
+                    skip_pgp,
+                },
+                Back::AurBuilt(pkg),
+                then,
+            ),
+            Op::InstallFile(path) => self.page_job(Job::InstallFile(path), Back::File, then),
+            Op::InstallLocalAppImage {
+                path,
+                name,
+                version,
+            } => self.page_job(
+                Job::InstallLocalAppImage {
+                    path,
+                    name,
+                    version,
+                },
+                Back::LocalAppImage,
+                then,
+            ),
+            Op::InstallPlugin { id, ok } => match &self.backend {
+                // the dev mock's plugins answer from their own copy (Plugins' demo)
+                // (never the real ewe-plugin: no copy, no answer but a no)
+                Backend::Demo(_) => {
+                    let call = crate::model::plugins::Call::Install(id);
+                    let r = match self.plugins.demo.as_mut() {
+                        Some(state) => crate::model::plugins_demo::answer(state, &call),
+                        None => Err("The demo has no plugins.".into()),
+                    };
+                    let answer = Back::Plugin(ok).message(r.map(Value::String));
+                    Task::batch([Task::done(answer), finish(then)])
+                }
+                Backend::Real(_) => self.page_job(Job::InstallPlugin(id), Back::Plugin(ok), then),
+            },
             Op::Conflict(yes) => {
                 let Some(Dialog::Conflict { aur, then, .. }) = self.ops.dialog.take() else {
                     return Task::none();
@@ -511,9 +782,13 @@ impl Komble {
                 finish(then)
             }
             Op::CheckUpdates => match &self.backend {
-                Backend::Real(ctx) => {
-                    Task::perform(check_updates(ctx.clone()), |n| Message::Ops(Op::Checked(n)))
+                // Settings' notification switch and token as the file has them
+                Backend::Real(ctx) if self.prefs.saved.notify_updates => {
+                    Task::perform(check_updates(ctx.clone(), self.prefs.saved.token()), |n| {
+                        Message::Ops(Op::Checked(Some(n)))
+                    })
                 }
+                Backend::Real(_) => Task::done(Message::Ops(Op::Checked(None))),
                 Backend::Demo(_) => Task::none(),
             },
             Op::Checked(n) => {
@@ -1229,6 +1504,54 @@ impl Komble {
                 }
                 Task::none()
             }
+            Done::Desktop { step, result, then } => {
+                let failed = |needs_terminal: bool| {
+                    Task::done(Message::Updates(crate::model::updates::Msg::DesktopFailed(
+                        needs_terminal,
+                    )))
+                };
+                let said = match (step, result) {
+                    (DesktopStep::FirstParty { pkg, latest }, Ok(_)) => self.say(
+                        format!("Updated **{}** to {latest}", display_name(&pkg)),
+                        Say::Success,
+                        None,
+                    ),
+                    (DesktopStep::Ewe, Ok(_)) => self.say(
+                        "Updated the ewe desktop. The shell restarts by itself.",
+                        Say::Success,
+                        None,
+                    ),
+                    (DesktopStep::Terminal, Ok(_)) => self.say(
+                        "Continuing in the terminal. This list refreshes on the next check.",
+                        Say::Info,
+                        Some(6000),
+                    ),
+                    (DesktopStep::Ewe, Err(e)) if e == "needs-terminal" => Task::batch([
+                        self.say(
+                            "The desktop update needs a terminal for sudo. Use “Update in a terminal”.",
+                            Say::Warning,
+                            Some(7000),
+                        ),
+                        failed(true),
+                    ]),
+                    (DesktopStep::Terminal, Err(e)) => self.say(e, Say::Error, None),
+                    (_, Err(e)) => Task::batch([self.say(e, Say::Error, None), failed(false)]),
+                };
+                // the failure's message goes before the run's next step
+                said.chain(finish(then))
+            }
+            Done::Contrib { result, then } => {
+                let said = match result {
+                    Ok(_) => self.say(
+                        "Installed **pacman-contrib**. Checking for system updates…",
+                        Say::Info,
+                        None,
+                    ),
+                    Err(e) => self.say(e, Say::Error, None),
+                };
+                Task::batch([said, finish(then)])
+            }
+            Done::Page { to, result } => Task::done(to.message(result)),
             Done::Restarted {
                 kind,
                 dialog,
@@ -1344,6 +1667,14 @@ impl Komble {
         })
     }
 
+    /// A page's own transaction: its answer goes back to the page.
+    fn page_job(&self, job: Job, to: Back, then: Then) -> Task<Message> {
+        Task::batch([
+            self.job(job, move |result| Done::Page { to, result }),
+            finish(then),
+        ])
+    }
+
     /// Run a transaction: komble-core in a task, or the stand-in.
     fn job(
         &self,
@@ -1352,8 +1683,12 @@ impl Komble {
     ) -> Task<Message> {
         match &self.backend {
             Backend::Real(ctx) => {
-                let token = self.github_token.clone();
-                Task::perform(real(ctx.clone(), job, token), move |r| done(then(r)))
+                let saved = &self.prefs.saved;
+                let knobs = Knobs {
+                    token: saved.token(),
+                    dir: Some(saved.appimage_dir.clone()).filter(|d| !d.trim().is_empty()),
+                };
+                Task::perform(real(ctx.clone(), job, knobs), move |r| done(then(r)))
             }
             Backend::Demo(d) => {
                 let d = d.clone();
@@ -1432,8 +1767,9 @@ fn restart_of(v: Option<&Value>) -> Option<Restart> {
 
 // ---- komble-core ------------------------------------------------------------------
 
-async fn real(ctx: Ctx, job: Job, token: Option<String>) -> Result<Value, String> {
+async fn real(ctx: Ctx, job: Job, knobs: Knobs) -> Result<Value, String> {
     let log = |r: Result<String, String>| r.map(Value::String);
+    let Knobs { token, dir } = knobs;
     match job {
         Job::InstallPackage { pkg, ewe: false } => log(pacman::install_package(ctx, pkg).await),
         Job::InstallPackage { pkg, ewe: true } => {
@@ -1441,7 +1777,7 @@ async fn real(ctx: Ctx, job: Job, token: Option<String>) -> Result<Value, String
         }
         Job::InstallPackages(p) => log(pacman::install_packages(ctx, p).await),
         Job::RemovePackage(p) => log(pacman::remove_package(ctx, p).await),
-        Job::InstallAppImage(item) => install_from_item(ctx, *item, token).await,
+        Job::InstallAppImage(item) => install_from_item(ctx, *item, token, dir).await,
         Job::RemoveAppImage(id) => appimage::remove_appimage(ctx, id)
             .await
             .map(|()| Value::Null),
@@ -1471,6 +1807,23 @@ async fn real(ctx: Ctx, job: Job, token: Option<String>) -> Result<Value, String
         Job::RestartAction(kind) => pacman::restart_action(kind).await.map(Value::Bool),
         Job::FixNeed(id) => needs::fix_app_need(id).await,
         Job::DismissPick(pkg) => picks::install_picks_dismiss(pkg).await,
+        Job::EweUpdate => log(first_party::ewe_update(ctx).await),
+        Job::EweUpdateTerminal => first_party::ewe_update_terminal()
+            .await
+            .map(|()| Value::Null),
+        Job::PacmanContrib => log(komble_core::system::install_pacman_contrib().await),
+        Job::Fuse2 => log(komble_core::system::install_fuse2().await),
+        Job::AurBuild { pkg, skip_pgp } => log(pacman::aur_install(ctx, pkg, Some(skip_pgp)).await),
+        Job::InstallFile(path) => log(pacman::install_package_file(ctx, path).await),
+        Job::InstallLocalAppImage {
+            path,
+            name,
+            version,
+        } => {
+            let version = (!version.is_empty()).then_some(version);
+            appimage::install_local_appimage(ctx, path, name, version, dir).await
+        }
+        Job::InstallPlugin(id) => komble_core::plugins::plugin_install(id).await,
     }
 }
 
@@ -1482,10 +1835,12 @@ fn to_json<T: serde::Serialize>(v: &T) -> Value {
 /// api.js `installFromItem`: GitHub-backed apps take their release's
 /// .AppImage, AM catalog apps go through their AM recipe (GitHub for most:
 /// then updates are tracked too), a direct .AppImage link as it is.
-async fn install_from_item(ctx: Ctx, item: Item, token: Option<String>) -> Result<Value, String> {
-    let dir = kstore::get(&ctx, "settings.json", "appimageDir")
-        .and_then(|v| v.as_str().map(String::from))
-        .filter(|d| !d.trim().is_empty());
+async fn install_from_item(
+    ctx: Ctx,
+    item: Item,
+    token: Option<String>,
+    dir: Option<String>,
+) -> Result<Value, String> {
     let (url, version, repo) = if let Some(gh) = item.github.clone() {
         let rel = catalog::resolve_release(ctx.clone(), gh.clone(), token).await?;
         let a = rel.assets.first().ok_or(NO_RELEASE)?;
@@ -1520,18 +1875,8 @@ async fn install_from_item(ctx: Ctx, item: Item, token: Option<String>) -> Resul
 }
 
 /// The six-hourly count: repository and AUR updates (`checkupdates`),
-/// AppImage releases, eep's cheap count — `None` when Settings turned the
-/// notification off.
-async fn check_updates(ctx: Ctx) -> Option<usize> {
-    let on = kstore::get(&ctx, "settings.json", "notifyUpdates")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    if !on {
-        return None;
-    }
-    let token = kstore::get(&ctx, "settings.json", "githubToken")
-        .and_then(|v| v.as_str().map(String::from))
-        .filter(|t| !t.trim().is_empty());
+/// AppImage releases, eep's cheap count (Settings' switch is asked first).
+async fn check_updates(ctx: Ctx, token: Option<String>) -> usize {
     let mut n = 0;
     if let Ok(l) = pacman::upgradable_inner().await {
         n += l.len();
@@ -1539,7 +1884,7 @@ async fn check_updates(ctx: Ctx) -> Option<usize> {
     if let Ok(r) = appimage::check_updates_inner(&ctx, token).await {
         n += r.updates.len();
     }
-    Some(n + eep::update_count().await)
+    n + eep::update_count().await
 }
 
 /// `exec` the new Komble in place of this one: the same path (a package
@@ -1723,6 +2068,22 @@ async fn fake(d: &Demo, job: &Job, out: &mut Sender<Message>) -> Result<Value, S
         // the stand-in never restarts anything
         Job::RestartAction(_) => Ok(Value::Bool(false)),
         Job::DismissPick(_) => Ok(json!({ "ok": true })),
+        Job::EweUpdate
+        | Job::PacmanContrib
+        | Job::Fuse2
+        | Job::AurBuild { .. }
+        | Job::InstallFile(_)
+        | Job::InstallLocalAppImage { .. } => {
+            if d.hold {
+                return hold().await;
+            }
+            tokio::time::sleep(a_while).await;
+            Ok(Value::String(String::new()))
+        }
+        // nothing to wait for: the terminal takes it from here
+        Job::EweUpdateTerminal => Ok(Value::Null),
+        // the dev mock's plugins answer from Plugins' own copy (Op::InstallPlugin)
+        Job::InstallPlugin(_) => Ok(Value::Null),
     }
 }
 
@@ -1764,8 +2125,10 @@ pub fn start(app: &Komble) -> Task<Message> {
     .discard()
 }
 
-/// The back end spoke (App.svelte's `listen`s, Updates' `ewe-update`, the AUR
-/// page's `install-log`).
+/// The back end spoke (App.svelte's `listen`s): the progress every page reads
+/// and eep's lists. `ewe-update` is Updates' (its log), `install-log` the AUR
+/// page's (the build's log), `install-progress` the wizard's too (app.rs
+/// hands each event to them as well).
 pub fn event(app: &mut Komble, e: Event) -> Task<Message> {
     let p = &e.payload;
     let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -1792,43 +2155,8 @@ pub fn event(app: &mut Komble, e: Event) -> Task<Message> {
             );
             Task::none()
         }
-        "install-log" => {
-            let id = text("id");
-            if !id.is_empty() {
-                app.store.build_log.insert(id, text("log"));
-            }
-            Task::none()
-        }
         // a package or an AppImage the back end installed or removed through eep
         "eep-changed" => app.backend.eep(false).map(|r| Message::Reply(Box::new(r))),
-        "ewe-update" => {
-            let line = match text("event").as_str() {
-                "log" => text("line"),
-                "phase" => {
-                    let m = text("message");
-                    format!(
-                        "{}: {}{}",
-                        text("name"),
-                        text("status"),
-                        if m.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" — {m}")
-                        }
-                    )
-                }
-                "error" => format!("error: {}", text("message")),
-                _ => String::new(),
-            };
-            if !line.is_empty() {
-                let log = &mut app.store.ewe_log;
-                log.push(line);
-                if log.len() > 400 {
-                    log.drain(..log.len() - 400);
-                }
-            }
-            Task::none()
-        }
         _ => Task::none(),
     }
 }

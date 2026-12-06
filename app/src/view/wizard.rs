@@ -23,6 +23,7 @@ use super::style;
 use crate::app::{Komble, Message};
 use crate::model::format::format_bytes;
 use crate::model::wizard::{FileInfo, STEPS, Step, Wizard};
+use crate::ops::{Op, Say};
 use crate::services::drop::{self, Dropped, Open};
 
 /// The footer's primary button, Install or Done (tests click it: the step
@@ -78,7 +79,7 @@ pub fn update(app: &mut Komble, m: WizardMsg) -> Task<Message> {
                 Ok(info) => w.read(info),
                 Err(e) => {
                     app.wizard = None;
-                    app.toasts.push(super::aur::danger(&e));
+                    return app.say(super::aur::one_line(&e), Say::Error, None);
                 }
             }
             Task::none()
@@ -99,9 +100,11 @@ pub fn update(app: &mut Komble, m: WizardMsg) -> Task<Message> {
             let Some((path, name, version)) = app.wizard.as_mut().and_then(Wizard::start) else {
                 return Task::none();
             };
-            app.backend
-                .install_local_appimage(path, name, version)
-                .map(|r| msg(WizardMsg::Installed(r)))
+            app.op(Op::InstallLocalAppImage {
+                path,
+                name,
+                version,
+            })
         }
         WizardMsg::Installed(r) => {
             let ok = r.is_ok();
@@ -169,10 +172,7 @@ pub fn dropped(app: &mut Komble, e: DropEvent) -> Task<Message> {
                 Dropped::Open(Open::Wizard(p)) => open_wizard(app, p),
                 Dropped::Open(Open::Package(p)) => super::aur::take_package(app, p),
                 Dropped::Nothing => Task::none(),
-                Dropped::Other => {
-                    app.toasts.push(super::aur::info(drop::OTHER));
-                    Task::none()
-                }
+                Dropped::Other => app.say(drop::OTHER, Say::Info, None),
             }
         }
     }

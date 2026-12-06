@@ -1,8 +1,8 @@
 //! Installed and Updates under `ewe::test`: the dev mock's answers in (what
 //! dev-mock.html answers the Tauri page), clicks, and what `update` does with
 //! them. No task runs: nothing is read, started, installed or removed. The
-//! removals and updates reach the ops slice's calls (`komble::ops_shim`, whose
-//! log [`ops_shim::calls`] reads; the lead points these at `ops` at the merge).
+//! removals and updates are ops' (`komble::ops`): what was asked for is ops'
+//! journal ([`calls`]), the busy state ops keeps is in `Store`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -14,8 +14,8 @@ use komble::app::{Komble, Message};
 use komble::model::Page;
 use komble::model::demo::Demo;
 use komble::model::installed::{self, Msg as IM};
-use komble::model::updates::{self, After, Msg as UM, Restart};
-use komble::ops_shim;
+use komble::model::updates::{self, After, Msg as UM};
+use komble::ops::{Done, Op};
 use komble::services::backend::Backend;
 use komble::services::events::Event;
 use komble::services::launch::Launch;
@@ -33,8 +33,13 @@ fn app(demo: Demo, page: Page) -> Komble {
         updates::demo_into(&mut a, &d);
     }
     a.page = page;
-    let _ = ops_shim::calls();
+    let _ = a.ops.take_asked();
     a
+}
+
+/// What the pages asked ops for since the last look.
+fn calls(a: &mut Komble) -> Vec<String> {
+    a.ops.take_asked()
 }
 
 /// The messages a click on `label` sends.
@@ -200,13 +205,13 @@ fn the_tile_menu_arms_remove_then_removes_with_the_second_press() {
     let m = a.installed.menu.as_ref().expect("still open");
     assert!(m.armed);
     assert!(test::app(&a, &core).has_text("Remove Obsidian"));
-    assert!(ops_shim::calls().is_empty(), "nothing removed yet");
+    assert!(calls(&mut a).is_empty(), "nothing removed yet");
     // the second press does it
     let _ = a.update(&core, Message::Installed(IM::MenuTakeAway(key.clone())));
     let _ = a.update(&core, Message::Installed(IM::MenuClosed));
     assert!(a.installed.menu.is_none());
-    assert_eq!(ops_shim::calls(), ["remove_appimage obsidian"]);
-    assert!(a.installed.removing.contains("obsidian"));
+    assert_eq!(calls(&mut a), ["remove_appimage obsidian"]);
+    assert!(a.store.removing.contains("obsidian"), "ops' busy set");
     let t = a
         .installed
         .tiles(&a)
@@ -234,7 +239,7 @@ fn arming_runs_out_after_four_seconds() {
     // a found app is hidden, through eep
     let _ = a.update(&core, Message::Installed(IM::MenuTakeAway(key.clone())));
     let _ = a.update(&core, Message::Installed(IM::MenuTakeAway(key.clone())));
-    assert_eq!(ops_shim::calls(), ["eep Hide sys-com-anthropic-claude"]);
+    assert_eq!(calls(&mut a), ["eep Hide sys-com-anthropic-claude"]);
 }
 
 #[test]
@@ -260,10 +265,10 @@ fn the_other_packages_remove_takes_two_presses() {
     );
     send_all(&mut a, &core, msgs);
     assert!(test::app(&a, &core).has_text("Remove yt-dlp"));
-    assert!(ops_shim::calls().is_empty());
+    assert!(calls(&mut a).is_empty());
     let msgs = click(&a, &core, "Remove yt-dlp");
     send_all(&mut a, &core, msgs);
-    assert_eq!(ops_shim::calls(), ["remove_package yt-dlp"]);
+    assert_eq!(calls(&mut a), ["remove_package yt-dlp"]);
     // the package is busy: the row says so (ops' busy set)
     a.store.busy_pkgs.insert("yt-dlp".into());
     assert!(test::app(&a, &core).has_text("Removing…"));
@@ -291,10 +296,20 @@ fn what_an_app_still_needs_comes_first_with_its_fix() {
     assert!(msgs.iter().any(|m| matches!(m,
         Message::Installed(IM::Fix(n, a)) if n == "stremio-server" && a == "Stremio Enhanced")));
     send_all(&mut a, &core, msgs);
-    assert_eq!(ops_shim::calls(), ["fix_need stremio-server"]);
+    assert_eq!(calls(&mut a), ["fix_need stremio-server"]);
+    assert_eq!(a.store.fixing.as_deref(), Some("stremio-server"));
     assert!(test::app(&a, &core).has_text("Getting it…"));
-    let _ = a.update(&core, Message::Installed(IM::Fixed));
-    assert!(a.installed.fixing.is_none());
+    // ops' answer frees every fix button, then Installed reads its needs again
+    let _ = a.update(
+        &core,
+        Message::Ops(Op::Done(Box::new(Done::Fixed {
+            app: "Stremio Enhanced".into(),
+            key: "stremio-enhanced".into(),
+            result: Ok(serde_json::json!({ "ok": true })),
+            then: Some(Box::new(Message::Installed(IM::Fixed))),
+        }))),
+    );
+    assert!(a.store.fixing.is_none());
 }
 
 #[test]
@@ -351,7 +366,7 @@ fn without_eeps_cards_the_page_keeps_its_four_lists() {
     let _ = a.update(&core, Message::Installed(IM::Confirm("eep:firefox".into())));
     let _ = a.update(&core, Message::Installed(IM::Confirm("eep:firefox".into())));
     assert_eq!(
-        ops_shim::calls(),
+        calls(&mut a),
         ["remove_appimage obsidian", "eep Remove firefox"]
     );
 }
@@ -424,18 +439,18 @@ fn update_all_runs_one_step_at_a_time_then_checks() {
     send_all(&mut a, &core, msgs);
     assert!(a.updates.updating_all);
     assert!(test::app(&a, &core).has_text("Updating…"));
-    assert_eq!(ops_shim::calls(), ["update_appimage obsidian"]);
+    assert_eq!(calls(&mut a), ["update_appimage obsidian"]);
     let _ = a.update(&core, Message::Updates(UM::After(After::Next)));
-    assert_eq!(ops_shim::calls(), ["eep Update firefox,libreoffice"]);
+    assert_eq!(calls(&mut a), ["eep Update firefox,libreoffice"]);
     assert!(a.updates.eep_working);
     let _ = a.update(&core, Message::Updates(UM::After(After::Next)));
-    assert_eq!(ops_shim::calls(), ["upgrade_system repo=true aur=true"]);
+    assert_eq!(calls(&mut a), ["upgrade_system repo=true aur=true"]);
     let _ = a.update(&core, Message::Updates(UM::After(After::Next)));
     assert!(a.updates.checking, "then a check");
     let _ = a.update(&core, Message::Updates(UM::After(After::Next)));
     assert!(!a.updates.busy_any() || a.updates.checking);
     assert!(!a.updates.updating_all && !a.updates.working && !a.updates.eep_working);
-    assert!(ops_shim::calls().is_empty(), "each step once");
+    assert!(calls(&mut a).is_empty(), "each step once");
 }
 
 #[test]
@@ -443,12 +458,12 @@ fn while_one_runs_every_action_waits() {
     let _pin = test::dark();
     let (mut a, core) = (app(Demo::default(), Page::Updates), core());
     let _ = a.update(&core, Message::Updates(UM::UpdateSystem));
-    assert_eq!(ops_shim::calls(), ["upgrade_system repo=true aur=true"]);
+    assert_eq!(calls(&mut a), ["upgrade_system repo=true aur=true"]);
     assert!(a.updates.working);
     let _ = a.update(&core, Message::Updates(UM::UpdateAll));
     let _ = a.update(&core, Message::Updates(UM::UpdateDesktop));
     let _ = a.update(&core, Message::Updates(UM::RefreshLists));
-    assert!(ops_shim::calls().is_empty(), "nothing else starts");
+    assert!(calls(&mut a).is_empty(), "nothing else starts");
     assert!(
         !test::app(&a, &core).has_text("Update system"),
         "it says Updating…"
@@ -469,12 +484,12 @@ fn the_desktops_update_is_the_system_upgrade_when_ewe_delivers_it() {
     // the desktop group's foot says "Update system" (all of it rides [ewe])
     let _ = a.update(&core, Message::Updates(UM::UpdateDesktop));
     assert!(a.updates.ewe_working);
-    assert_eq!(ops_shim::calls(), ["upgrade_system repo=true aur=true"]);
+    assert_eq!(calls(&mut a), ["upgrade_system repo=true aur=true"]);
     // a desktop update that needs sudo in a terminal offers one
-    let _ = a.update(&core, Message::Updates(UM::NeedsTerminal));
+    let _ = a.update(&core, Message::Updates(UM::DesktopFailed(true)));
     let msgs = click(&a, &core, "Update in a terminal…");
     send_all(&mut a, &core, msgs);
-    assert_eq!(ops_shim::calls(), ["update_ewe_in_terminal"]);
+    assert_eq!(calls(&mut a), ["update_ewe_in_terminal"]);
 }
 
 #[test]
@@ -485,7 +500,7 @@ fn one_appimage_updates_alone_and_leaves_the_list_when_it_landed() {
         &core,
         Message::Updates(UM::UpdateAppImage("obsidian".into())),
     );
-    assert_eq!(ops_shim::calls(), ["update_appimage obsidian"]);
+    assert_eq!(calls(&mut a), ["update_appimage obsidian"]);
     let _ = a.update(
         &core,
         Message::Updates(UM::AppImageVersions(HashMap::from([(
@@ -513,7 +528,7 @@ fn one_eep_app_updates_on_its_own() {
     let _pin = test::dark();
     let (mut a, core) = (app(Demo::default(), Page::Updates), core());
     let _ = a.update(&core, Message::Updates(UM::UpdateEep("firefox".into())));
-    assert_eq!(ops_shim::calls(), ["eep Update firefox"]);
+    assert_eq!(calls(&mut a), ["eep Update firefox"]);
     // eep at work: the row says how far
     a.store
         .eep_busy
@@ -583,7 +598,7 @@ fn without_pacman_contrib_the_page_offers_it() {
     }
     let msgs = click(&a, &core, "Install pacman-contrib");
     send_all(&mut a, &core, msgs);
-    assert_eq!(ops_shim::calls(), ["install_pacman_contrib"]);
+    assert_eq!(calls(&mut a), ["install_pacman_contrib"]);
     assert!(test::app(&a, &core).has_text("Installing…"));
 }
 
@@ -591,16 +606,22 @@ fn without_pacman_contrib_the_page_offers_it() {
 fn a_restart_waits_until_it_is_acted_on() {
     let _pin = test::dark();
     let (mut a, core) = (app(Demo::default(), Page::Updates), core());
+    // ops' restart_state (Updates asks it when it opens)
     let _ = a.update(
         &core,
-        Message::Updates(UM::RestartState(Some(Restart {
-            level: "reboot".into(),
-            reasons: vec![
-                "linux 7.2.6 is installed; 7.2.5 is running".into(),
-                "nvidia-open was rebuilt for it".into(),
-            ],
-        }))),
+        Message::Ops(Op::Done(Box::new(Done::RestartState(Ok(
+            serde_json::json!({
+                "level": "reboot",
+                "reasons": [
+                    "linux 7.2.6 is installed; 7.2.5 is running",
+                    "nvidia-open was rebuilt for it"
+                ],
+                "packages": ["linux"]
+            }),
+        ))))),
     );
+    // its dialog shows once; "Later" leaves Updates' alert
+    let _ = a.update(&core, Message::Ops(Op::RestartLater));
     {
         let mut ui = test::app(&a, &core);
         assert!(ui.has_text("Restart to finish updating"));
@@ -610,7 +631,7 @@ fn a_restart_waits_until_it_is_acted_on() {
     }
     let msgs = click(&a, &core, "Restart now");
     send_all(&mut a, &core, msgs);
-    assert_eq!(ops_shim::calls(), ["restart reboot"]);
+    assert_eq!(calls(&mut a), ["restart reboot"]);
 }
 
 #[test]
