@@ -9,3 +9,4 @@ pub mod events;
 pub mod icons;
 pub mod launch;
 pub mod trace;
+pub mod trim;

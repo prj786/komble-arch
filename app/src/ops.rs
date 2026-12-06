@@ -1065,7 +1065,7 @@ impl Komble {
                 return Task::batch([say, finish(then)]);
             };
             self.foryou.busy = name.clone();
-            let item = Item::from_catalog(&CatalogItem {
+            let item = Item::from_catalog(CatalogItem {
                 id: a.id.clone(),
                 name: name.clone(),
                 description: None,
@@ -2351,7 +2351,7 @@ pub fn scene(app: &mut Komble, scene: &str) -> Option<Task<Message>> {
                 screenshots: Vec::new(),
                 source: "am".into(),
             };
-            let mut item = Item::from_catalog(&c);
+            let mut item = Item::from_catalog(c);
             item.version = "1.2.1".into();
             let fix = Op::FixNeed {
                 need: "stremio-server".into(),

@@ -639,7 +639,7 @@ impl Komble {
                     screenshots: Vec::new(),
                     source: "am".into(),
                 };
-                let mut item = Item::from_catalog(&c);
+                let mut item = Item::from_catalog(c);
                 item.version = "1.2.1".into();
                 self.open(item)
             }

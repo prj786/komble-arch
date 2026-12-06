@@ -136,9 +136,13 @@ impl Backend {
                 let ctx = ctx.clone();
                 Task::perform(
                     async move {
-                        catalog::fetch_catalog(ctx, Some(force))
+                        let items = catalog::fetch_catalog(ctx, Some(force))
                             .await
-                            .map(|items| items.iter().map(Item::from_catalog).collect())
+                            .map(|items| items.into_iter().map(Item::from_catalog).collect());
+                        // the feed's text, its parse and the core's list are
+                        // freed by now: hand their pages back
+                        super::trim::release();
+                        items
                     },
                     Reply::Catalog,
                 )

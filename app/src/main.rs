@@ -4,6 +4,11 @@
 //! `--shot=<scene>` for screenshots (docs/KOMBLE-LIBEWE.md).
 
 fn main() -> ewe::iced::Result {
+    // two malloc arenas, before any thread exists (services/trim.rs), unless
+    // the environment chose (glibc reads MALLOC_ARENA_MAX itself)
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        komble::services::trim::limit_arenas();
+    }
     komble::services::trace::mark("main");
     // The software renderer unless the environment chose one: ewe Files
     // measured wgpu at ~250 ms of start-up and ~150 MB of PSS for a window of

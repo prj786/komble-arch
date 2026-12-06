@@ -65,7 +65,7 @@ pub fn catalog() -> Vec<Item> {
             screenshots: Vec::new(),
             source: "am".into(),
         };
-        let mut i = Item::from_catalog(&c);
+        let mut i = Item::from_catalog(c);
         i.version = "1.0".into();
         i
     };

@@ -28,7 +28,8 @@ pub struct Item {
     /// "zed" (AppImage), "pkg:gimp", "eep:firefox".
     pub id: String,
     pub name: String,
-    /// The description as the catalog has it (may carry HTML).
+    /// The description as the catalog has it, when it carries HTML (an AM
+    /// entry's plain words live only in `plain_desc`: 99 % of 10 700).
     pub description: String,
     /// `description` as one line of plain text (what cards and search read).
     pub plain_desc: String,
@@ -103,24 +104,44 @@ impl Item {
         }
     }
 
-    /// An AM catalog entry (`actions.js` `loadCatalog`: `plainDesc` stripped).
-    pub fn from_catalog(c: &CatalogItem) -> Item {
-        let description = c.description.clone().unwrap_or_default();
-        let mut i = Item::blank(Kind::AppImage, c.id.clone(), c.name.clone());
-        i.plain_desc = strip_html(&description);
-        i.description = description;
-        i.categories = c.categories.clone();
-        i.author = c
-            .authors
-            .first()
-            .and_then(|a| a.name.clone())
+    /// An AM catalog entry (`actions.js` `loadCatalog`: `plainDesc` stripped),
+    /// its strings moved, not copied: 10 700 of them are read at once.
+    pub fn from_catalog(c: CatalogItem) -> Item {
+        let CatalogItem {
+            id,
+            name,
+            description,
+            categories,
+            authors,
+            license,
+            github,
+            download,
+            icon,
+            screenshots,
+            source,
+        } = c;
+        let description = description.unwrap_or_default();
+        let mut i = Item::blank(Kind::AppImage, id, name);
+        let plain = strip_html(&description);
+        // one copy when stripping changed nothing (no markup, one line)
+        if plain == description {
+            i.plain_desc = description;
+        } else {
+            i.plain_desc = plain;
+            i.description = description;
+        }
+        i.categories = categories;
+        i.author = authors
+            .into_iter()
+            .next()
+            .and_then(|a| a.name)
             .unwrap_or_default();
-        i.license = c.license.clone().unwrap_or_default();
-        i.github = c.github.clone();
-        i.download = c.download.clone();
-        i.icon = c.icon.clone().unwrap_or_default();
-        i.screenshots = c.screenshots.clone();
-        i.source = c.source.clone();
+        i.license = license.unwrap_or_default();
+        i.github = github;
+        i.download = download;
+        i.icon = icon.unwrap_or_default();
+        i.screenshots = screenshots;
+        i.source = source;
         i
     }
 
@@ -228,6 +249,35 @@ impl Item {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn am(description: &str) -> Item {
+        Item::from_catalog(CatalogItem {
+            id: "zed".into(),
+            name: "Zed".into(),
+            description: Some(description.into()),
+            categories: Vec::new(),
+            authors: Vec::new(),
+            license: None,
+            github: None,
+            download: None,
+            icon: None,
+            screenshots: Vec::new(),
+            source: "am".into(),
+        })
+    }
+
+    #[test]
+    fn an_am_description_is_kept_once_unless_it_carries_markup() {
+        let plain = am("A fast editor written in Rust.");
+        assert_eq!(plain.plain_desc, "A fast editor written in Rust.");
+        assert!(plain.description.is_empty(), "one copy: the plain words");
+        let html = am("<p>Free &amp; <b>open</b></p>\n  editor");
+        assert_eq!(html.plain_desc, "Free & open editor");
+        assert!(
+            html.description.starts_with("<p>"),
+            "the markup stays for the app page's paragraphs"
+        );
+    }
 
     #[test]
     fn an_eep_app_keeps_its_own_id_beside_the_card_id() {

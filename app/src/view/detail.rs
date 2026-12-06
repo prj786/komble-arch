@@ -336,6 +336,8 @@ pub fn view<'a>(app: &'a Komble, d: &'a Detail, layout: &Layout) -> Element<'a, 
             .map(String::from)
             .unwrap_or_else(|| item.plain_desc.clone()),
         Kind::Eep => item.plain_desc.clone(),
+        // an AM entry keeps its HTML only when it has some (model/item.rs)
+        Kind::AppImage if item.description.is_empty() => item.plain_desc.clone(),
         Kind::AppImage => strip_html_keep_breaks(&item.description),
     };
     let desc = if desc.is_empty() {
