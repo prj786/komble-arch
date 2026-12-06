@@ -218,7 +218,11 @@ pub(crate) fn compact_empty<'a>(
 /// The page (`.page`): 24px sides, 32px under, blocks 8px apart, at most
 /// 720px wide (`wide`: the whole pane, `.page--wide`), scrolling. `on_scroll`
 /// is not needed: the long lists window themselves ([`windowed`]).
-pub(crate) fn page<'a>(blocks: Vec<Element<'a, Message>>, wide: bool) -> Element<'a, Message> {
+pub(crate) fn page<'a>(
+    blocks: Vec<Element<'a, Message>>,
+    wide: bool,
+    id: &'static str,
+) -> Element<'a, Message> {
     let s = ewe::theme::tokens().size;
     let mut col = Column::with_children(blocks)
         .spacing(s.space_s)
@@ -240,6 +244,7 @@ pub(crate) fn page<'a>(blocks: Vec<Element<'a, Message>>, wide: bool) -> Element
                 .scroller_width(s.space_xs)
                 .margin(s.space_xxs),
         ))
+        .id(id)
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -897,7 +902,7 @@ pub fn view<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
     } else if i.lists.cards != Cards::Unread {
         blocks.extend(lists(app));
     }
-    let body = page(blocks, grid);
+    let body = page(blocks, grid, crate::model::installed::PAGE_ID);
     // the tile menu the app holds: at the pointer (a right click) or under ⋯
     let open = i.menu.as_ref().and_then(|m| {
         let tiles = i.tiles(app);

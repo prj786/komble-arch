@@ -25,6 +25,9 @@ use crate::ops_shim as ops;
 use crate::services::backend::Backend;
 use crate::services::events::Event;
 
+/// The page's scroll area (`--shot=updates-end` scrolls it to the end).
+pub const PAGE_ID: &str = "updates-page";
+
 /// An AppImage with a newer release.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AppImageUpdate {
@@ -341,6 +344,12 @@ impl Updates {
     /// The rail's count (`updatesCount`): every update the check found.
     pub fn count(&self) -> usize {
         self.appimages().len() + self.info.packages.len() + self.info.eep.len() + self.info.desktop
+    }
+
+    /// What only a check knows beside the packages and eep's count (the
+    /// AppImages, the desktop's own): the rail adds it to the start's count.
+    pub fn checked_extra(&self) -> usize {
+        self.appimages().len() + self.info.desktop
     }
 
     /// An `ewe-update` event: update.sh's lines, while an in-app update runs.
@@ -973,6 +982,66 @@ pub fn demo_check(d: &Demo) -> Checked {
         fp,
         checkupdates: Some(true),
     }
+}
+
+/// A `--shot` scene's step once the check is in: `updates-end` scrolls to
+/// the end of the page.
+///
+/// The rest set a state up the mock cannot answer with: `updates-checking`
+/// (the first check still out), `updates-nocontrib` (no pacman-contrib: only
+/// the AUR's updates listed), `updates-restart` (a kernel waits for a
+/// restart), `updates-busy` (Update all at work: a download at half, eep at
+/// work, the desktop updating).
+pub fn scene(app: &mut Komble, scene: &str) -> Task<Message> {
+    let u = &mut app.updates;
+    match scene {
+        "updates-end" => return ewe::iced::widget::operation::snap_to_end(PAGE_ID),
+        "updates-checking" => {
+            u.seq += 1;
+            u.checking = true;
+            u.info = Info::default();
+            u.ewe = None;
+            u.fp.clear();
+        }
+        "updates-nocontrib" => {
+            u.checkupdates = Some(false);
+            u.info.packages.retain(|p| p.source == "aur");
+        }
+        "updates-restart" => {
+            u.restart = Some(Restart {
+                level: "reboot".into(),
+                reasons: vec![
+                    "linux 7.2.6 is installed; 7.2.5 is running".into(),
+                    "nvidia-open was rebuilt for it".into(),
+                ],
+            });
+        }
+        "updates-busy" => {
+            u.updating_all = true;
+            u.ewe_working = true;
+            app.store.progress.insert(
+                "obsidian".into(),
+                crate::model::store::Progress {
+                    downloaded: 1,
+                    total: 2,
+                    integrating: false,
+                },
+            );
+            app.store
+                .eep_busy
+                .insert("eep:firefox".into(), "update".into());
+            app.store.progress.insert(
+                "eep:firefox".into(),
+                crate::model::store::Progress {
+                    downloaded: 3,
+                    total: 6,
+                    integrating: false,
+                },
+            );
+        }
+        _ => {}
+    }
+    Task::none()
 }
 
 /// The demo's check in at once (tests, where no task runs).

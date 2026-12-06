@@ -317,7 +317,7 @@ impl Komble {
         self.page = page;
         match page {
             Page::ForYou => self.read_for_you(),
-            Page::Installed => installed::load(self),
+            Page::Installed => installed::open(self),
             Page::Updates => updates::open(self),
             _ => Task::none(),
         }
@@ -491,7 +491,10 @@ impl Komble {
                     }
                 }
             }
-            Reply::UpdatesCount { packages, eep } => self.store.updates_count = packages + eep,
+            Reply::UpdatesCount { packages, eep } => {
+                // what a check found beside them still counts (`updatesCount`)
+                self.store.updates_count = packages + eep + self.updates.checked_extra()
+            }
             Reply::Needs { key, needs } => {
                 if let Some(d) = self.detail.as_mut().filter(|d| need_key(&d.item) == key) {
                     d.needs = needs;
@@ -633,9 +636,13 @@ impl Komble {
                 item.version = "1.2.1".into();
                 self.open(item)
             }
-            "toast-error" | "installed-menu" | "installed-menu-armed" => {
-                installed::scene(self, base)
-            }
+            "toast-error"
+            | "installed-menu"
+            | "installed-menu-armed"
+            | "installed-busy"
+            | "installed-many" => installed::scene(self, base),
+            "updates-end" | "updates-checking" | "updates-nocontrib" | "updates-restart"
+            | "updates-busy" => updates::scene(self, base),
             _ => Task::none(),
         }
     }
@@ -658,7 +665,7 @@ impl Komble {
             self.page = Page::Installed;
         }
         match self.page {
-            Page::Installed => tasks.push(installed::load(self)),
+            Page::Installed => tasks.push(installed::open(self)),
             Page::Updates => tasks.push(updates::open(self)),
             _ => {}
         }

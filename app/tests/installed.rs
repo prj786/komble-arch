@@ -646,3 +646,36 @@ fn refresh_lists_then_checks() {
     let _ = a.update(&core, Message::Updates(UM::Next));
     assert!(a.updates.checking);
 }
+
+#[test]
+fn a_long_grid_is_built_only_near_the_view() {
+    use komble::model::installed::{Card, Cards};
+    let _pin = test::dark();
+    let (mut a, core) = (app(Demo::default(), Page::Installed), core());
+    if let Cards::List(cards) = &mut a.installed.lists.cards {
+        for n in 0..300 {
+            cards.push(Card {
+                id: format!("sys-many-{n}"),
+                name: format!("Zz app {n}"),
+                kind: "gui".into(),
+                source: "system".into(),
+                from: "local".into(),
+                present: true,
+                ..Card::default()
+            });
+        }
+    }
+    // 322 tiles, 8 to a row: the first screen and a half is built, the end
+    // is a space as tall as its rows until its block comes near
+    {
+        let mut ui = test::app(&a, &core);
+        assert!(ui.has_text("Apps · 322"));
+        assert!(ui.has_text("Bluetooth Manager"));
+        assert!(!ui.has_text("Zz app 299"));
+    }
+    let last = 322usize.div_ceil(8).div_ceil(4) - 1;
+    let _ = a.update(&core, Message::Installed(IM::Block(last, true)));
+    assert!(test::app(&a, &core).has_text("Zz app 299"));
+    let _ = a.update(&core, Message::Installed(IM::Block(last, false)));
+    assert!(!test::app(&a, &core).has_text("Zz app 299"));
+}

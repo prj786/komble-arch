@@ -492,7 +492,9 @@ pub fn view<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
         // kept until acted on: the restart dialog's "Later" leaves this
         let (title, act) = Updates::restart_words(&r.level);
         blocks.push(
+            // Alert.svelte's accent tone wears the info glyph
             inline_alert(Tone::Accent, title)
+                .icon("info")
                 .description(r.reasons.join(" · "))
                 .action(
                     button(act)
@@ -524,5 +526,5 @@ pub fn view<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
     for (i, g) in groups.into_iter().enumerate() {
         blocks.push(if i == 0 && under_header { g } else { group(g) });
     }
-    page(blocks, false)
+    page(blocks, false, crate::model::updates::PAGE_ID)
 }

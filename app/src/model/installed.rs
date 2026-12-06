@@ -29,6 +29,9 @@ use crate::services::backend::{Backend, Need};
 // What the back end says
 // ---------------------------------------------------------------------------
 
+/// The page's scroll area (scenes scroll it).
+pub const PAGE_ID: &str = "installed-page";
+
 /// An app in Applications (eep.rs `EepCard`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Card {
@@ -773,6 +776,13 @@ pub fn load(app: &mut Komble) -> Task<Message> {
     read(&app.backend).map(move |l| wrap(Msg::Loaded(seq, Box::new(l))))
 }
 
+/// The page opened (Installed.svelte `onMount`): eep's apps again too (an
+/// app installed outside Komble shows up), and everything the page lists.
+pub fn open(app: &mut Komble) -> Task<Message> {
+    let eep = app.backend.eep(false).map(|r| Message::Reply(Box::new(r)));
+    Task::batch([load(app), eep])
+}
+
 /// After the back end answered something (app.rs's `Reply` arm): when what
 /// the store says is installed moved, the lists follow — while the page
 /// shows, or the Updates page reads them (an AppImage's version).
@@ -974,7 +984,8 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
 
 /// A `--shot` scene's clicks, once the lists are in: `toast-error` starts the
 /// first tile (the mock's eep fails), `installed-menu[-armed]` opens Obsidian's
-/// ⋯ menu (and presses Remove once).
+/// ⋯ menu (and presses Remove once), `installed-busy` shows each kind of
+/// work in flight (what the ops slice's busy sets will say).
 pub fn scene(app: &mut Komble, scene: &str) -> Task<Message> {
     let tiles = app.installed.tiles(app);
     match scene {
@@ -982,6 +993,37 @@ pub fn scene(app: &mut Komble, scene: &str) -> Task<Message> {
             Some(t) => update(app, Msg::Open(t.key.clone())),
             None => Task::none(),
         },
+        "installed-many" => {
+            // 300 more found apps: the grid is built only near the view;
+            // scrolled to the end, the last blocks must be there
+            if let Cards::List(cards) = &mut app.installed.lists.cards {
+                for n in 0..300 {
+                    cards.push(Card {
+                        id: format!("sys-many-{n}"),
+                        name: format!("Zz app {n}"),
+                        kind: "gui".into(),
+                        source: "system".into(),
+                        from: "local".into(),
+                        present: true,
+                        ..Card::default()
+                    });
+                }
+            }
+            ewe::iced::widget::operation::snap_to_end(PAGE_ID)
+        }
+        "installed-busy" => {
+            app.installed.removing.insert("obsidian".into());
+            app.store.busy_pkgs.insert("slack-desktop-wayland".into());
+            app.store.busy_pkgs.insert("yt-dlp".into());
+            app.store
+                .eep_busy
+                .insert("eep:firefox".into(), "update".into());
+            app.store
+                .eep_busy
+                .insert("eep:sys-word".into(), "hide".into());
+            app.installed.opening = Some("sys-steam".into());
+            Task::none()
+        }
         _ => {
             let Some(t) = tiles.iter().find(|t| t.name == "Obsidian") else {
                 return Task::none();
