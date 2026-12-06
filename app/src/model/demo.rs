@@ -37,6 +37,13 @@ pub struct Demo {
     pub conflict: bool,
     /// `?dialog=restart`: what `restart_state` answers (reboot, komble; "" = none).
     pub restart: String,
+    // ---- Installed and Updates ----
+    /// `?nocards`: eep cannot list Applications (Installed keeps its lists).
+    pub no_cards: bool,
+    /// `?uptodate`: no updates anywhere (Updates' empty states).
+    pub up_to_date: bool,
+    /// `?eepfail=start`: starting an app from Installed fails with eep's words.
+    pub fail_start: bool,
 }
 
 /// The AM catalog of the mock (`app(...)` in dev-mock.html): no icons.
@@ -150,7 +157,7 @@ pub fn eep_available(d: &Demo) -> Value {
             json!(v)
         }
     };
-    let update = |u: bool| !d.empty && u;
+    let update = |u: bool| !d.empty && !d.up_to_date && u;
     let apps = [
         (
             "calculator",
@@ -436,8 +443,8 @@ pub fn am_release() -> (Option<String>, komble_core::catalog::ReleaseInfo) {
 }
 
 /// `list_upgradable`: eight packages (none with `?uptodate`).
-pub fn upgradable(_d: &Demo) -> usize {
-    8
+pub fn upgradable(d: &Demo) -> usize {
+    if d.up_to_date { 0 } else { 8 }
 }
 
 /// `eep updates --count`: the installed eep apps with an update.

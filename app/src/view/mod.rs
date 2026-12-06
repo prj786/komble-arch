@@ -10,9 +10,11 @@ pub mod dialogs;
 pub mod discover;
 pub mod foryou;
 pub mod icon;
+pub mod installed;
 pub mod placeholder;
 pub mod rail;
 pub mod style;
+pub mod updates;
 
 use ewe::iced::widget::{container, mouse_area, opaque, space, stack};
 use ewe::prelude::*;
@@ -104,6 +106,8 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
     let page: Element<'a, Message> = match app.page {
         Page::Discover => discover::view(app, &layout),
         Page::ForYou => foryou::view(app, &layout),
+        Page::Installed => installed::view(app, &layout),
+        Page::Updates => updates::view(app, &layout),
         other => placeholder::view(other),
     };
     let shell = ewe::widget::app_shell(rail::view(app, &layout), page);

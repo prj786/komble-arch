@@ -25,6 +25,8 @@ use serde_json::Value;
 use crate::model::demo::Demo;
 use crate::model::discover::{Discover, Next, Source};
 use crate::model::foryou::ForYou;
+use crate::model::installed::{self, Installed};
+use crate::model::updates::{self, Updates};
 use crate::model::{Item, Page, Store};
 use crate::services::backend::{Backend, Need, Reply};
 use crate::services::events::{self, Event};
@@ -123,6 +125,10 @@ pub enum Message {
     Focused,
     Escape,
     Shortcut(Page),
+    /// Installed (model/installed.rs).
+    Installed(installed::Msg),
+    /// Updates (model/updates.rs).
+    Updates(updates::Msg),
 }
 
 pub struct Komble {
@@ -132,6 +138,8 @@ pub struct Komble {
     pub discover: Discover,
     pub foryou: ForYou,
     pub detail: Option<Detail>,
+    pub installed: Installed,
+    pub updates: Updates,
     pub icons: Icons,
     pub toasts: Toasts<Message>,
     /// The launch (its route is applied; the shot flags stay).
@@ -168,6 +176,9 @@ pub fn demo_for(scene: &str) -> Demo {
         eep_down: scene.contains("eepdown"),
         empty: scene.contains("-empty") && scene.starts_with("installed"),
         needs: scene.contains("needs"),
+        no_cards: scene.contains("nocards"),
+        up_to_date: scene.contains("uptodate"),
+        fail_start: scene == "toast-error",
         ..Demo::default()
     };
     crate::ops::demo_for(scene, &mut d);
@@ -190,6 +201,8 @@ impl Komble {
             discover: Discover::default(),
             foryou: ForYou::default(),
             detail: None,
+            installed: Installed::default(),
+            updates: Updates::default(),
             icons: Icons::new(cache),
             toasts: Toasts::new(),
             launch,
@@ -291,10 +304,12 @@ impl Komble {
 
     fn go(&mut self, page: Page) -> Task<Message> {
         self.page = page;
-        if page == Page::ForYou {
-            return self.read_for_you();
+        match page {
+            Page::ForYou => self.read_for_you(),
+            Page::Installed => installed::open(self),
+            Page::Updates => updates::open(self),
+            _ => Task::none(),
         }
-        Task::none()
     }
 
     fn read_for_you(&self) -> Task<Message> {
@@ -465,7 +480,10 @@ impl Komble {
                     }
                 }
             }
-            Reply::UpdatesCount { packages, eep } => self.store.updates_count = packages + eep,
+            Reply::UpdatesCount { packages, eep } => {
+                // what a check found beside them still counts (`updatesCount`)
+                self.store.updates_count = packages + eep + self.updates.checked_extra()
+            }
             Reply::Needs { key, needs } => {
                 if let Some(d) = self.detail.as_mut().filter(|d| need_key(&d.item) == key) {
                     d.needs = needs;
@@ -581,6 +599,13 @@ impl Komble {
                 item.version = "1.2.1".into();
                 self.open(item)
             }
+            "toast-error"
+            | "installed-menu"
+            | "installed-menu-armed"
+            | "installed-busy"
+            | "installed-many" => installed::scene(self, base),
+            "updates-end" | "updates-checking" | "updates-nocontrib" | "updates-restart"
+            | "updates-busy" => updates::scene(self, base),
             _ => Task::none(),
         }
     }
@@ -598,6 +623,14 @@ impl Komble {
             if base == p.slug() || base.starts_with(&format!("{}-", p.slug())) {
                 self.page = p;
             }
+        }
+        if base == "toast-error" {
+            self.page = Page::Installed;
+        }
+        match self.page {
+            Page::Installed => tasks.push(installed::open(self)),
+            Page::Updates => tasks.push(updates::open(self)),
+            _ => {}
         }
         // the old harness waited for the page; the scene settles 600 ms in
         tasks.push(Task::future(async {
@@ -701,8 +734,14 @@ impl App for Komble {
                 }
                 Task::none()
             }
-            Message::Reply(r) => self.reply(*r),
-            Message::Event(e) => crate::ops::event(self, e),
+            Message::Reply(r) => {
+                let t = self.reply(*r);
+                Task::batch([t, installed::follow(self)])
+            }
+            Message::Event(e) => {
+                self.updates.event(&e);
+                crate::ops::event(self, e)
+            }
             Message::IconsWanted(w) => self.icons.wanted(w).map(Message::Icon),
             Message::Icon(l) => {
                 self.icons.loaded(l);
@@ -760,6 +799,8 @@ impl App for Komble {
                 self.detail = None;
                 Task::none()
             }
+            Message::Installed(m) => installed::update(self, m),
+            Message::Updates(m) => updates::update(self, m),
         }
     }
 
