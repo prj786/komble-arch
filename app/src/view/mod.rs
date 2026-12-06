@@ -115,7 +115,7 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
             .height(h.map_or(Length::Fill, Length::Fixed))
             .into(),
     };
-    let shell = plugin_sheet::layer(app, shell);
+    let shell = plugin_sheet::layer(app, shell, &layout);
     let shell = toaster(shell, &app.toasts, Message::Toast);
     match &app.detail {
         Some(d) => modal_card(shell, detail::view(app, d, &layout), Message::CloseDetail),

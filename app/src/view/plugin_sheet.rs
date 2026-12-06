@@ -35,37 +35,49 @@ use crate::model::plugins::{
 /// The When pinned choices.
 const PIN_LEVELS: [(&str, &str); 2] = [("top", "Above windows"), ("overlay", "Above everything")];
 
-/// `base` with the open sheet at its right edge, or `base` alone.
-pub fn layer<'a>(app: &'a Komble, base: Element<'a, Message>) -> Element<'a, Message> {
+/// `base` with the open sheet at its right edge, or `base` alone. `layout`:
+/// the root's width (the window, or `--shot-width`'s).
+pub fn layer<'a>(
+    app: &'a Komble,
+    base: Element<'a, Message>,
+    layout: &super::Layout,
+) -> Element<'a, Message> {
     if app.page != Page::Plugins {
         return base;
     }
     let p = &app.plugins;
+    let s = ewe::theme::tokens().size;
+    // `.ewe-sheet.is-floating`: panel-md, never wider than the window
+    // allows (`max-width: calc(100vw - 2 * window-gap)`)
+    let w = s.panel_md.min((layout.width - 2.0 * s.window_gap).max(0.0));
     let card = match &p.sheet {
-        Some(Sheet::Plugin(_)) => p.current().map(|e| plugin_sheet(app, e)),
-        Some(Sheet::Add) => Some(add_sheet(app)),
-        Some(Sheet::New) => Some(new_sheet(app)),
+        Some(Sheet::Plugin(_)) => p.current().map(|e| plugin_sheet(app, e, w)),
+        Some(Sheet::Add) => Some(add_sheet(app, w)),
+        Some(Sheet::New) => Some(new_sheet(app, w)),
         None => None,
     };
     let Some(card) = card else {
         return base;
     };
-    let s = ewe::theme::tokens().size;
     // a click outside closes it (bits-ui's interact-outside): whatever the
     // window has that does not take the click itself — a row's button does,
     // so another row switches the sheet instead
     let base = mouse_area(base).on_press(m(Msg::CloseSheet));
+    let root = match app.launch.shot_width {
+        Some(root) => Length::Fixed(root),
+        None => Length::Fill,
+    };
     let top = container(opaque(ewe::focus::scope(card)))
-        .width(Length::Fill)
         .height(Length::Fill)
         .padding(s.window_gap)
-        .align_right(Length::Fill);
+        .align_right(root);
     stack![base, top].into()
 }
 
 /// The Sheet card with Komble's header: the lead tile, the title and its
 /// subtitle, the close button.
 fn card<'a>(
+    width: f32,
     lead: Element<'a, Message>,
     title: String,
     subtitle: String,
@@ -135,7 +147,7 @@ fn card<'a>(
         );
     }
     container(col)
-        .width(s.panel_md)
+        .width(width)
         .height(Length::Fill)
         .class(Container::Popover)
         .clip(true)
@@ -340,6 +352,7 @@ fn hex(v: &str) -> Option<ewe::iced::Color> {
         return None;
     }
     let n = u32::from_str_radix(h, 16).ok()?;
+    // ewe-lint: allow — the plugin's own value (data the person chose), not a design colour
     Some(ewe::iced::Color::from_rgb8(
         (n >> 16) as u8,
         (n >> 8) as u8,
@@ -411,7 +424,7 @@ fn place(id: &str, place: Place, ok: String) -> Message {
 }
 
 /// One plugin's sheet (PluginSheet.svelte).
-pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
+pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry, width: f32) -> Element<'a, Message> {
     let p = &app.plugins;
     let free = p.busy.is_empty();
     let working_here = p.busy == e.id;
@@ -761,6 +774,7 @@ pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
         }
     }
     card(
+        width,
         tile(e.icon, e.lit(), false),
         e.name.clone(),
         e.subtitle(),
@@ -842,7 +856,7 @@ fn remove_ghost<'a>(on_press: Option<Message>) -> Element<'a, Message> {
 
 /// The Add plugin sheet: the git address, and the trust model right where it
 /// applies.
-pub fn add_sheet<'a>(app: &'a Komble) -> Element<'a, Message> {
+pub fn add_sheet<'a>(app: &'a Komble, width: f32) -> Element<'a, Message> {
     let p = &app.plugins;
     let adding = p.busy == "add";
     let body: Vec<Element<'a, Message>> = vec![
@@ -888,6 +902,7 @@ pub fn add_sheet<'a>(app: &'a Komble) -> Element<'a, Message> {
             .into(),
     ];
     card(
+        width,
         tile("git-branch", false, false),
         "Add plugin".into(),
         "From a git address".into(),
@@ -897,7 +912,7 @@ pub fn add_sheet<'a>(app: &'a Komble) -> Element<'a, Message> {
 }
 
 /// The New plugin sheet: a plugin repository of your own.
-pub fn new_sheet<'a>(app: &'a Komble) -> Element<'a, Message> {
+pub fn new_sheet<'a>(app: &'a Komble, width: f32) -> Element<'a, Message> {
     let t = ewe::theme::tokens();
     let s = &t.size;
     let p = &app.plugins;
@@ -958,6 +973,7 @@ pub fn new_sheet<'a>(app: &'a Komble) -> Element<'a, Message> {
             .into(),
     ];
     card(
+        width,
         tile("file-code", false, false),
         "New plugin".into(),
         "A repository to write your own in".into(),

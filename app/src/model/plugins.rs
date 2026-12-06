@@ -38,9 +38,9 @@ pub const EXAMPLE: &str = "https://github.com/prj786/ewe-plugin-example";
 /// How long Remove stays armed after its first press.
 const ARMED: Duration = Duration::from_secs(4);
 /// A command's re-read: the shell restart takes a second.
-const REREAD: Duration = Duration::from_millis(1200);
+const REREAD: Duration = Duration::from_millis(1200); // ewe-lint: allow — Plugins.svelte's re-read timer: a behaviour, not motion
 /// An option is written this long after its last change.
-const SETTLE: Duration = Duration::from_millis(350);
+const SETTLE: Duration = Duration::from_millis(350); // ewe-lint: allow — Plugins.svelte's setSetting pause: a behaviour, not motion
 
 // ── the entries ─────────────────────────────────────────────────────────────
 
