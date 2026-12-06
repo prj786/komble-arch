@@ -10,3 +10,4 @@ pkg/
 
 # the native workspace (crates/komble-core, app)
 /target/
+__pycache__/

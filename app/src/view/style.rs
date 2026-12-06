@@ -1,0 +1,62 @@
+//! The few looks of Komble's stylesheet (`app.css`) no design-system card has,
+//! from tokens only. Each is a `Button::custom` / `Container::custom` closure
+//! over the theme's colours and shapes.
+
+use ewe::iced::Shadow;
+use ewe::iced::widget::button;
+use ewe::theme::{Button, Container, Theme, bg, color, outline};
+
+/// `.ewe-appwin__pane .ewe-appcard`: inside the pane a card sits on
+/// `surface-overlay` (the pane itself is `surface-raised`), `surface-hover` on
+/// hover, `surface-pressed` pressed, a 1px `border-subtle`, `rounded`.
+pub fn card() -> Button<'static> {
+    Button::custom(|t: &Theme, status| {
+        let tk = t.tokens();
+        let c = &tk.color;
+        let fill = match status {
+            button::Status::Hovered => c.surface_hover,
+            button::Status::Pressed => c.surface_pressed,
+            _ => c.surface_overlay,
+        };
+        button::Style {
+            background: Some(bg(fill)),
+            text_color: color(c.text_primary),
+            border: outline(c.border_subtle, tk.shape.border_1, tk.shape.rounded),
+            shadow: Shadow::default(),
+            snap: true,
+        }
+    })
+}
+
+/// A card at rest that is not a link (the skeleton): the same surface.
+pub fn card_still() -> Container<'static> {
+    Container::custom(|t: &Theme| {
+        let tk = t.tokens();
+        let c = &tk.color;
+        ewe::iced::widget::container::Style {
+            background: Some(bg(c.surface_overlay)),
+            border: outline(c.border_subtle, tk.shape.border_1, tk.shape.rounded),
+            ..Default::default()
+        }
+    })
+}
+
+/// `.ewe-appicon` (the placeholder tile: an initial or the package glyph):
+/// `surface-hover`, a 1px `border-subtle`, 22 % corners; on a hovered card one
+/// step further (`surface-pressed`) so it does not melt into the card.
+pub fn app_tile(side: f32, hovered: bool) -> Container<'static> {
+    Container::custom(move |t: &Theme| {
+        let tk = t.tokens();
+        let c = &tk.color;
+        ewe::iced::widget::container::Style {
+            background: Some(bg(if hovered {
+                c.surface_pressed
+            } else {
+                c.surface_hover
+            })),
+            border: outline(c.border_subtle, tk.shape.border_1, side * 0.22),
+            text_color: Some(color(c.text_primary)),
+            ..Default::default()
+        }
+    })
+}

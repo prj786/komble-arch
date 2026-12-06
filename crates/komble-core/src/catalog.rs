@@ -27,7 +27,7 @@ const RELEASE_TTL: u64 = 6 * 3600;
 
 // ---------- models ----------
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogItem {
     pub id: String,
@@ -45,13 +45,13 @@ pub struct CatalogItem {
     pub source: String,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Author {
     pub name: Option<String>,
     pub url: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseInfo {
     pub tag: String,
@@ -60,7 +60,7 @@ pub struct ReleaseInfo {
     pub assets: Vec<AssetInfo>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct AssetInfo {
     pub name: String,

@@ -1,0 +1,38 @@
+[package]
+name = "komble-next"
+version = "0.28.0-beta"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/prj786/komble-arch"
+rust-version = "1.88"
+description = "Komble — the ewe desktop's app store — on libewe (built beside the Tauri app until the switch)"
+
+[lib]
+name = "komble"
+path = "src/lib.rs"
+
+# Until the switch the binary is `komble-next` (App::ID): it never takes the
+# installed Komble's name, single-instance bus name or window class. At the
+# switch it becomes `komble` (docs/KOMBLE-LIBEWE.md, phase 4).
+[[bin]]
+name = "komble-next"
+path = "src/main.rs"
+
+[dependencies]
+libewe = { git = "https://github.com/prj786/libewe", rev = "60830c325c3b17438c210daee5a537fb5f70fb68" }
+komble-core = { path = "../crates/komble-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["sync", "time", "rt"] }
+# the curated list is src/lib/curated.js (the ewe installer copies that very
+# file): read as JSON5 (bare keys, trailing commas), never retyped
+json5 = "0.4"
+# app icons: PNG/JPEG/WebP from the AM catalog and the curated list, decoded
+# to RGBA on a worker; SVG (eep cards' icons) drawn with resvg on a worker
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+resvg = "0.45"
+base64 = "0.22"
+
+[dev-dependencies]
+libewe = { git = "https://github.com/prj786/libewe", rev = "60830c325c3b17438c210daee5a537fb5f70fb68", features = ["test-utils"] }
+tempfile = "3"

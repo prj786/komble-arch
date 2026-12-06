@@ -3,7 +3,7 @@
 # lock and target: the Tauri CLI, the PKGBUILD and CI build it from there.
 [workspace]
 resolver = "2"
-members = ["crates/komble-core"]
+members = ["crates/komble-core", "app"]
 exclude = ["src-tauri"]
 
 # iced's software renderer with libewe's fixes (the clip mask filled once per
