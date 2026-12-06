@@ -9,7 +9,10 @@ pub mod format;
 pub mod foryou;
 pub mod item;
 pub mod names;
+pub mod plugins;
+pub mod plugins_demo;
 pub mod search;
+pub mod settings;
 pub mod store;
 
 pub use item::{Item, Kind};

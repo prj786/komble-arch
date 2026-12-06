@@ -10,7 +10,10 @@ pub mod discover;
 pub mod foryou;
 pub mod icon;
 pub mod placeholder;
+pub mod plugin_sheet;
+pub mod plugins;
 pub mod rail;
+pub mod settings;
 pub mod style;
 
 use ewe::iced::widget::{container, mouse_area, opaque, stack};
@@ -100,6 +103,8 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
     let page: Element<'a, Message> = match app.page {
         Page::Discover => discover::view(app, &layout),
         Page::ForYou => foryou::view(app, &layout),
+        Page::Plugins => plugins::view(app, &layout),
+        Page::Settings => settings::view(app, &layout),
         other => placeholder::view(other),
     };
     let shell = ewe::widget::app_shell(rail::view(app, &layout), page);
@@ -110,6 +115,7 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
             .height(h.map_or(Length::Fill, Length::Fixed))
             .into(),
     };
+    let shell = plugin_sheet::layer(app, shell);
     let shell = toaster(shell, &app.toasts, Message::Toast);
     match &app.detail {
         Some(d) => modal_card(shell, detail::view(app, d, &layout), Message::CloseDetail),

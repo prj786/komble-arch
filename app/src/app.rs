@@ -140,6 +140,10 @@ pub enum Message {
     Focused,
     Escape,
     Shortcut(Page),
+    /// Plugins: the list, the rows, the sheets (model/plugins.rs).
+    Plugins(crate::model::plugins::Msg),
+    /// Settings: settings.json, the system checks (model/settings.rs).
+    Prefs(crate::model::settings::Msg),
 }
 
 pub struct Komble {
@@ -162,6 +166,10 @@ pub struct Komble {
     /// The catalog is in and a frame has not been drawn since: `painted`.
     pub paint_pending: bool,
     pub painted: bool,
+    /// Plugins' page (model/plugins.rs).
+    pub plugins: crate::model::plugins::Plugins,
+    /// Settings' page and what settings.json holds (model/settings.rs).
+    pub prefs: crate::model::settings::Settings,
 }
 
 impl std::fmt::Debug for Komble {
@@ -210,6 +218,8 @@ impl Komble {
             scale: 1.0,
             paint_pending: false,
             painted: false,
+            plugins: crate::model::plugins::Plugins::new(),
+            prefs: crate::model::settings::Settings::default(),
         }
     }
 
@@ -292,9 +302,10 @@ impl Komble {
                 self.page = Page::Discover;
                 self.discover_changed()
             }
-            Route::Options(_) => {
-                // phase 2: Plugins opens that plugin's sheet once its list is read
+            Route::Options(id) => {
+                // Plugins opens that plugin's sheet once its list is read
                 self.routed = true;
+                self.plugins.pending_options = Some(id.clone());
                 self.go(Page::Plugins)
             }
         }
@@ -302,10 +313,12 @@ impl Komble {
 
     fn go(&mut self, page: Page) -> Task<Message> {
         self.page = page;
-        if page == Page::ForYou {
-            return self.read_for_you();
+        match page {
+            Page::ForYou => self.read_for_you(),
+            Page::Plugins => crate::model::plugins::shown(self),
+            Page::Settings => crate::model::settings::shown(self),
+            _ => Task::none(),
         }
-        Task::none()
     }
 
     fn read_for_you(&self) -> Task<Message> {
@@ -582,6 +595,13 @@ impl Komble {
             }
             return filtered;
         }
+        // Plugins and Settings (model/plugins.rs, model/settings.rs)
+        if let Some(t) = crate::model::plugins::scene(self, base) {
+            return t;
+        }
+        if let Some(t) = crate::model::settings::scene(self, base) {
+            return t;
+        }
         match base {
             "discover-popular" => {
                 self.discover.curated = "editors".into();
@@ -693,7 +713,7 @@ impl App for Komble {
             None => Backend::Real(Ctx::system(events::emitter())),
         };
         let mut app = Komble::new(backend, launch.clone());
-        let mut tasks = vec![app.load()];
+        let mut tasks = vec![app.load(), crate::model::settings::start(&app)];
         tasks.push(app.route(&launch.route));
         if let Some(scene) = launch.shot.clone() {
             tasks.push(app.scene_start(&scene));
@@ -794,11 +814,15 @@ impl App for Komble {
             Message::Focused if self.page == Page::ForYou && self.foryou.busy.is_empty() => {
                 self.read_for_you()
             }
-            Message::Focused => Task::none(),
+            Message::Focused => crate::model::plugins::focused(self),
             Message::Escape => {
-                self.detail = None;
-                Task::none()
+                if self.detail.take().is_some() {
+                    return Task::none();
+                }
+                crate::model::plugins::escape(self)
             }
+            Message::Plugins(m) => crate::model::plugins::update(self, m),
+            Message::Prefs(m) => crate::model::settings::update(self, m),
         }
     }
 
@@ -846,6 +870,7 @@ impl App for Komble {
                     .map(|_| Message::ForYou(ForYouMsg::ReadAgain)),
             );
         }
+        subs.push(crate::model::plugins::subscription(self));
         if self.paint_pending {
             // one frame after the catalog is in: the mark that says "painted"
             subs.push(window::frames().map(|_| Message::Painted));
