@@ -185,18 +185,35 @@ async fn run_privileged(direct: Vec<&str>, helper: Vec<&str>) -> Result<String, 
     Err(match out.status.code() {
         Some(126) => "Authentication dialog was dismissed.".into(),
         Some(127) => "Not authorized (polkit refused).".into(),
-        _ => {
-            let tail: String = log
-                .chars()
-                .rev()
-                .take(2000)
-                .collect::<String>()
-                .chars()
-                .rev()
-                .collect();
-            format!("Command failed.\n{tail}")
-        }
+        _ => failure_message(&log),
     })
+}
+
+/// The text of a failed privileged run: pacman's own `error:` lines first
+/// (the toast shows the first lines — the tail alone opened in the middle of
+/// the "Packages (70) …" list and never reached the reason), then the last
+/// 2000 characters of the output, which `parse_conflicts` reads.
+fn failure_message(log: &str) -> String {
+    let tail: String = log
+        .chars()
+        .rev()
+        .take(2000)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    let mut errors: Vec<&str> = Vec::new();
+    for line in log.lines().map(str::trim) {
+        if line.starts_with("error:") && !errors.contains(&line) {
+            errors.push(line);
+        }
+    }
+    if errors.is_empty() {
+        return format!("Command failed.\n{tail}");
+    }
+    // the last three: a failed download names the file, then the transaction
+    let first = errors.len().saturating_sub(3);
+    format!("Command failed.\n{}\n\n{tail}", errors[first..].join("\n"))
 }
 
 // ── plain queries ───────────────────────────────────────────────────────────
@@ -1134,7 +1151,9 @@ fn restart_level_for(pkg: &str) -> Option<(&'static str, &'static str)> {
         Some(("logout", "is part of the running session"))
     } else if SHELL.contains(&pkg) {
         Some(("shell", "is the desktop shell"))
-    } else if pkg == "komble" {
+    } else if pkg == "komble-arch" || pkg == "komble" {
+        // the package is `komble-arch` (PKGBUILD `pkgname`); matching only
+        // "komble" meant "Relaunch Komble" never came up after a real upgrade
         Some(("komble", "is this app"))
     } else {
         None
@@ -1329,6 +1348,35 @@ mod restart_tests {
     }
 
     #[test]
+    fn a_failure_says_pacman_s_reason_first() {
+        let mut log = String::from(":: Starting full system upgrade...\nPackages (70) ");
+        for i in 0..200 {
+            log.push_str(&format!("pkg{i}-1.0-1  "));
+        }
+        log.push_str("\nerror: failed retrieving file 'zed-1.31.0-1-x86_64.pkg.tar.zst' from mirror : Operation too slow\nwarning: failed to retrieve some files\nerror: failed to commit transaction (failed to retrieve some files)\nErrors occurred, no packages were upgraded.\n");
+        let m = failure_message(&log);
+        let mut lines = m.lines();
+        assert_eq!(lines.next(), Some("Command failed."));
+        assert!(lines
+            .next()
+            .unwrap()
+            .starts_with("error: failed retrieving file 'zed"));
+        assert_eq!(
+            lines.next(),
+            Some("error: failed to commit transaction (failed to retrieve some files)")
+        );
+        assert!(
+            m.ends_with("no packages were upgraded.\n"),
+            "the tail stays"
+        );
+        // nothing that says error: — the tail alone, as before
+        assert_eq!(failure_message("boom\n"), "Command failed.\nboom\n");
+        // the conflict listing still parses out of the message
+        let conflict = ":: a-1-1 and b-1-1 are in conflict. Remove b? [y/N]\nerror: unresolvable package conflicts detected\n";
+        assert_eq!(parse_conflicts(&failure_message(conflict)).len(), 1);
+    }
+
+    #[test]
     fn conflicts_with_hyphenated_names() {
         let c = parse_conflicts(":: xdg-desktop-portal-hyprland-1.4.1-2 and xdg-desktop-portal-wlr-0.7.1-1 are in conflict\n");
         assert_eq!(c[0].keep, "xdg-desktop-portal-hyprland");
@@ -1362,6 +1410,20 @@ mod restart_tests {
         );
         assert_eq!(classify_restart(&t(&[]), true).level, "reboot");
         assert_eq!(classify_restart(&t(&["komble"]), false).level, "komble");
+    }
+
+    #[test]
+    fn komble_s_own_package_asks_for_a_relaunch() {
+        // what pacman.log names after an Update all: the package, komble-arch
+        let t = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let need = classify_restart(&t(&["vim", "komble-arch"]), false);
+        assert_eq!(need.level, "komble");
+        assert_eq!(need.packages, ["komble-arch"]);
+        assert_eq!(need.reasons, ["komble-arch is this app"]);
+        // beside a kernel it is one of the reasons, the restart wins
+        let need = classify_restart(&t(&["linux", "komble-arch"]), false);
+        assert_eq!(need.level, "reboot");
+        assert!(need.packages.iter().any(|p| p == "komble-arch"));
     }
 }
 

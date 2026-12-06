@@ -26,9 +26,11 @@ depends=(
   'libayatana-appindicator'   # tray icon
   'polkit'                    # pkexec + the helper policy
   'pacman'
+  'pacman-contrib'            # checkupdates: the Updates page's repo list
+  'fakeroot'                  # … which checkupdates runs pacman -Sy under; base-devel
+                              # brought it until ewe 0.44, a plain install has none
 )
 optdepends=(
-  'pacman-contrib: safe update checking via checkupdates (strongly recommended)'
   'expac: much faster package index — without it descriptions are unavailable'
   'base-devel: required to build AUR packages'
   'git: required to build AUR packages'
