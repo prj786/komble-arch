@@ -400,6 +400,10 @@ and looked at beside 0.28.0; what is left is below. None is a missing feature or
   again; "Relaunch Komble" execs `komble --updates`; a window brought back by a second launch
   keeps the app's state and opens on Discover or the launch's page; a page chosen again from the
   rail stays as it is (0.28's `$route` did not mount it again) — Installed and Updates included;
+  an AppImage's Update in Updates turns into "Updating…" at the press (0.28 kept the button live
+  until the first progress — seconds, a second press started a second download); Installed's
+  list rows say "Removing…" while their removal runs and Settings' Install fuse2 waits while
+  pacman runs (0.28 left them pressable);
   a failed desktop step in Updates drops the desktop's other steps (0.28's one `try`); Plugins'
   filter applies at once (0.28's applied at the next re-read, a Svelte reactivity slip).
 - Strings are in code, not a Fluent catalogue (the "words" slice did not run); Komble had no
@@ -471,6 +475,20 @@ and looked at beside 0.28.0; what is left is below. None is a missing feature or
 - **(phase 3) Installed reads the demo's lists, which never move**: after a stand-in install,
   opening Installed sets `store.appimages` back to the demo's list; a flow test hands Installed
   the back end's answer itself.
+- **(phase 3 review) A job is not "working" until its future runs**: komble-core's
+  `util::Working` begins inside the core fn, after the task's first poll, and a run's next step
+  starts only when its `then` message is handled — between the two nothing is working. A
+  windowless Komble that asked `util::working()` alone quit in that gap (the rest of Update
+  all never ran, or a pkexec'd pacman was orphaned on its prompt). Count jobs from the op
+  (`ops.inflight`) and ask the pages whether a run is under way (`ops::may_exit`).
+- **(phase 3 review) `exec` in place does not free the single-instance name at once**: the
+  bus drops the old connection's name only when it notices the closed socket; a relaunched
+  Komble that claims it first forwards its arguments to nobody and runs without being the one
+  instance. The new process waits for the name (`KOMBLE_RELAUNCHED`, `ops::after_relaunch`,
+  3 s at most); the bus-name rule is copied from libewe's `single.rs`.
+- **(phase 3 review) A button that starts a transaction must read the state the op guards
+  on**, and the op must guard anyway: an install-progress event can be seconds away (a GitHub
+  resolve) and a keyboard press or a stale frame can still deliver a second message.
 - **(phase 3) The hooks of this box** stop a Bash call that holds `rm -rf`, `kill` or
   `git checkout --`, even inside a heredoc: write scripts with the editor, move with `mv`, undo
   with `git apply -R` of a saved patch.
@@ -511,7 +529,10 @@ app's pin move to it before the switch. Candidates, most useful first:
     `side_nav`'s count as a solid accent badge with a dot below 720 px; `empty_state` with a
     spinner in the disc ("Searching…", "Reading your plugins…").
 12. **Widget operations that redraw** (`snap_to_end` today needs a no-op message after it).
-13. **test-utils**: `has_text` over rich text (a toast's `**bold**` spans); a task runner (what
+13. **Single instance**: the bus-name rule as API (`ewe::app::bus_name(id)`) and a relaunch
+    that releases the name before `exec` (or a claim that waits for a dying owner): Komble
+    copies the rule and polls `NameHasOwner` after a relaunch (`ops::after_relaunch`).
+14. **test-utils**: `has_text` over rich text (a toast's `**bold**` spans); a task runner (what
     `tests/flows.rs` builds on `iced_runtime`); `click_text` with an index or a scope (the
     Step indicator says "Install" too).
 
@@ -583,6 +604,23 @@ marked).
   `ops::event` (`install-progress` → `store.progress`, `eep-changed`).
 - **What was asked**: `ops.asked`, the last 32 page-facing ops as one line each
   ("remove_package yt-dlp", "eep Update firefox,libreoffice") — the tests' view.
+- **One transaction per app at a time**: an op on something already at work starts nothing
+  and sends its `then` at once (a run goes on): `appimage_busy(id)` (`ops.starting` — asked
+  for, its release still resolving — `progress`, `removing`) for AppImage installs, updates
+  and removals; `busy_pkgs` for package removals, first-party updates and the one-click fixes
+  (`fuse2`, `pacman-contrib`); For you's AppImage picks share `starting` with Discover;
+  `eep_busy` per eep app (a batch drops the busy ones);
+  `store.upgrading` for `-Syu`; `starting` `plugin:<id>` for a plugin. The buttons read the
+  same state (Updates' AppImage row is "Updating…" from the press, Installed's list rows say
+  "Removing…", Settings' Install fuse2 waits).
+- **The process's life**: `ops.inflight` counts jobs from `job()` to their `Done` (a job is
+  not yet in komble-core's `Working` until its future is first polled), and `ops::may_exit`
+  lets a windowless Komble quit only with nothing in flight and no run with a step to come
+  (Updates' queue, For you, an upgrade, a build, the wizard, a plugin command, a fix).
+- **Chained ops**: `Op::Then` inside an `Op::Then` sends both messages, its own first
+  (`Op::Send`).
+- **Settings** (again): until Settings' read of settings.json lands (`prefs.loaded`), a
+  transaction reads the file itself (`Knobs::from_file`).
 - **Dialogs**: `view/dialogs.rs` (conflict, restart) over the window; the toasts
   over every layer, on a layer of their own (`view::window`).
 - **Scenes**: `ops::scene` runs before phase 1's scenes in `shot()`; the demo's
@@ -612,7 +650,10 @@ every layer**, App.svelte's `.toasts` z-index 60), `view/style.rs` (a block at t
 **Drops** come from `ewe::transfer::drops()` (enter / motion → `respond(accept Copy)` +
 the zone; leave; drop → the paths), not a `drag_area`: Komble takes files anywhere in the
 window, and a `drag_area` answers "no drop" outside a `drop_target` and does not tell the
-app a drag hovers. Always a copy: the file stays where it was.
+app a drag hovers. The drop is answered as a copy (the dragging app never deletes its source);
+after it, `pacman -U` reads a package file and the wizard copies an AppImage into the AppImage
+folder — except with eep ready, where `eep add` moves it into Applications, as 0.28 did (the
+wizard's words say so).
 
 **Merging with ops** (`komble/ops` has `Op::Review` → `store.aur_review` /
 `store.aur_queue` → `Go(Aur)`, `ops::event`, `self.say(..)`):
@@ -901,3 +942,26 @@ change.
   - **Next**: "Phase 4: the switch" (its checklist), only when the owner says; before it the
     libewe fix upstream and a VM pass with the real back end (no real transaction has run).
     Nothing is pushed or released.
+- 2026-12-06: **phase 3 — the review's fixes** (the coordinator's read-only review of
+  `172b6e9`, "fix first"), on the same branch, each with a test:
+  - HIGH — one transaction per app: Updates' AppImage Update no longer starts twice in the
+    seconds before its first progress (`ops.starting` from the press, the row "Updating…"); the
+    same guard for AppImage installs (Discover's and For you's alike) and removals
+    (`appimage_busy`), package removals,
+    first-party updates, eep per app, `-Syu`, plugins, fuse2 and pacman-contrib; Installed's
+    list rows and Settings' Install fuse2 read it (tests: `a_transaction_on_one_app_never_starts_twice`,
+    `updates_shows_an_appimage_busy_from_the_press_and_its_button_goes`).
+  - MEDIUM — a windowless Komble quits only when `ops::may_exit`: no job between `job()` and
+    its `Done` (`ops.inflight`), komble-core not working, no run with a step to come
+    (`flows::a_windowless_komble_waits_for_the_next_step_of_a_run`).
+  - MEDIUM — the icon disk cache is pruned at the start, on a worker: `.miss` markers older
+    than a day, crash leftovers, then the least recently used icons above 64 MB (a hit renews
+    a file's time) (`icons::the_disk_cache_keeps_its_bounds…`).
+  - LOW — `Op::Then` inside `Op::Then` sends both (`Op::Send`); a restart need while pacman's
+    question is open waits for the answer (it no longer replaces the conflict dialog and
+    strands `upgrading`); a transaction before Settings' read reads settings.json itself;
+    "Relaunch Komble" marks the new process, which waits for the old bus name before it
+    claims it; the words on drops (the drop is a copy, eep's wizard moves the file).
+  - Tests: komble-core 80, unit 55, UI and flows 99 (aur 10, flows 11, installed 28, ops 21,
+    plugins 17 + 1, ui 11); clippy, fmt, the token lint clean; the 30 scenes the changed views
+    draw shot again: identical but for spinner frames.
