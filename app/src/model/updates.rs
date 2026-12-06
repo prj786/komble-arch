@@ -134,11 +134,17 @@ pub enum Job {
     /// Every eep update, then eep's list read again.
     EepAll,
     /// A desktop app delivered by its GitHub release (`pacman -U`).
-    FirstParty { pkg: String, latest: String },
+    FirstParty {
+        pkg: String,
+        latest: String,
+    },
     /// A git or tarball desktop (update.sh).
     Ewe,
     /// `pacman -Syu` (repo), then the AUR rebuilds (aur).
-    System { repo: bool, aur: bool },
+    System {
+        repo: bool,
+        aur: bool,
+    },
     /// "Refresh lists": checkupdates' own copy, the index dropped.
     RefreshLists,
     /// pacman-contrib (checkupdates).
@@ -309,7 +315,10 @@ impl Updates {
 
     /// Every update the page lists.
     pub fn total(&self) -> usize {
-        self.appimages().len() + self.info.eep.len() + self.system_pkgs().len() + self.desktop_updates()
+        self.appimages().len()
+            + self.info.eep.len()
+            + self.system_pkgs().len()
+            + self.desktop_updates()
     }
 
     /// The header's line.
@@ -427,7 +436,10 @@ fn eep_rows(v: &Value) -> Vec<EepUpdate> {
                     name: s(u, "name"),
                     from: s(u, "from"),
                     to: s(u, "to"),
-                    rebuild_only: u.get("rebuildOnly").and_then(Value::as_bool).unwrap_or(false),
+                    rebuild_only: u
+                        .get("rebuildOnly")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                     download: u.get("download").and_then(Value::as_u64).unwrap_or(0),
                     download_full: u.get("downloadFull").and_then(Value::as_u64).unwrap_or(0),
                 })
@@ -439,7 +451,9 @@ fn eep_rows(v: &Value) -> Vec<EepUpdate> {
 /// The desktop's own updates the system list does not count already.
 fn desktop_count(ewe: Option<&EweStatus>, fp: &[FpRow]) -> usize {
     usize::from(ewe.is_some_and(|e| e.update && !e.packaged))
-        + fp.iter().filter(|r| r.update && r.managed != "repo").count()
+        + fp.iter()
+            .filter(|r| r.update && r.managed != "repo")
+            .count()
 }
 
 /// The whole check, on the back end.
@@ -649,8 +663,7 @@ fn next(app: &mut Komble) -> Task<Message> {
         }
         Job::Contrib => {
             app.updates.fixing_contrib = true;
-            ops::install_pacman_contrib(app)
-                .chain(contrib_task(app).map(|c| wrap(Msg::Contrib(c))))
+            ops::install_pacman_contrib(app).chain(contrib_task(app).map(|c| wrap(Msg::Contrib(c))))
         }
         Job::Check => check(app),
     };
@@ -667,15 +680,14 @@ fn system_job(u: &Updates) -> Option<Job> {
 /// The desktop's own steps (release-delivered apps first, then a git or
 /// tarball desktop); what [ewe] delivers goes with the system upgrade.
 fn desktop_jobs(u: &Updates) -> Vec<Job> {
-    let mut jobs: Vec<Job> = u
-        .fp
-        .iter()
-        .filter(|f| f.update && f.managed != "repo")
-        .map(|f| Job::FirstParty {
-            pkg: f.pkg.clone(),
-            latest: f.latest.clone().unwrap_or_default(),
-        })
-        .collect();
+    let mut jobs: Vec<Job> =
+        u.fp.iter()
+            .filter(|f| f.update && f.managed != "repo")
+            .map(|f| Job::FirstParty {
+                pkg: f.pkg.clone(),
+                latest: f.latest.clone().unwrap_or_default(),
+            })
+            .collect();
     if u.ewe.as_ref().is_some_and(|e| e.update && !e.packaged) {
         jobs.push(Job::Ewe);
     }
@@ -717,7 +729,8 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
         Msg::Refreshed(r) => {
             match r {
                 Ok(_) => {
-                    app.toasts.push(toast("Refreshed the package lists").success());
+                    app.toasts
+                        .push(toast("Refreshed the package lists").success());
                 }
                 Err(e) => {
                     app.toasts.push(toast(e).danger());
@@ -733,7 +746,12 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             }
             let u = &mut app.updates;
             u.updating_all = true;
-            let mut jobs: Vec<Job> = u.appimages().into_iter().cloned().map(Job::AppImage).collect();
+            let mut jobs: Vec<Job> = u
+                .appimages()
+                .into_iter()
+                .cloned()
+                .map(Job::AppImage)
+                .collect();
             if !u.info.eep.is_empty() {
                 jobs.push(Job::EepAll);
             }
@@ -785,7 +803,14 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
                 .chain(eep_task(&app.backend).map(|l| wrap(Msg::EepRead(l))))
         }
         Msg::UpdateAppImage(id) => {
-            let Some(u) = app.updates.info.appimages.iter().find(|u| u.id == id).cloned() else {
+            let Some(u) = app
+                .updates
+                .info
+                .appimages
+                .iter()
+                .find(|u| u.id == id)
+                .cloned()
+            else {
                 return Task::none();
             };
             ops::update_appimage(app, u.id, u.name, u.latest)
@@ -891,9 +916,7 @@ pub fn demo_check(d: &Demo) -> Checked {
     } else {
         json!({ "installed": true, "version": "0.38.0-beta", "latest": "0.39.0-beta", "updateAvailable": true, "packaged": true, "git": false })
     };
-    let row = |pkg: &str, installed: &str, latest: &str, update: bool| {
-        json!({ "pkg": pkg, "installed": installed, "latest": latest, "updateAvailable": update, "managed": "repo" })
-    };
+    let row = |pkg: &str, installed: &str, latest: &str, update: bool| json!({ "pkg": pkg, "installed": installed, "latest": latest, "updateAvailable": update, "managed": "repo" });
     let fp = if up {
         vec![
             row("komble-arch", "0.21.0-beta", "0.21.0-beta", false),
@@ -985,7 +1008,10 @@ mod tests {
         assert!(u.desktop_only_via_repo());
         // ewe, komble-arch and ewe-settings ride the system upgrade
         let names: Vec<&str> = u.system_pkgs().iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["linux", "mesa", "paru-bin", "ewe-safe", "ewe-companion"]);
+        assert_eq!(
+            names,
+            ["linux", "mesa", "paru-bin", "ewe-safe", "ewe-companion"]
+        );
         // 1 AppImage + 2 eep + 5 system + 3 desktop
         assert_eq!(u.total(), 11);
         assert_eq!(u.subtitle(), "11 updates available");
@@ -1007,7 +1033,12 @@ mod tests {
     #[test]
     fn update_all_runs_each_step_once() {
         let u = checked(&Demo::default());
-        let mut jobs: Vec<Job> = u.appimages().into_iter().cloned().map(Job::AppImage).collect();
+        let mut jobs: Vec<Job> = u
+            .appimages()
+            .into_iter()
+            .cloned()
+            .map(Job::AppImage)
+            .collect();
         jobs.push(Job::EepAll);
         jobs.extend(desktop_jobs(&u));
         jobs.extend(system_job(&u));
@@ -1038,7 +1069,9 @@ mod tests {
             payload: p,
         };
         u.event(&ev(json!({"event": "log", "line": "pulling"})));
-        u.event(&ev(json!({"event": "phase", "name": "deploy", "status": "done"})));
+        u.event(&ev(
+            json!({"event": "phase", "name": "deploy", "status": "done"}),
+        ));
         u.event(&ev(json!({"event": "error", "message": "boom"})));
         u.event(&Event {
             name: "install-progress".into(),

@@ -149,7 +149,10 @@ fn a_tile_starts_its_app_and_says_why_it_could_not() {
     );
     let msgs = click(&a, &core, "Bluetooth Manager");
     let key = tile_key(&a, "Bluetooth Manager");
-    assert!(msgs.iter().any(|m| matches!(m, Message::Installed(IM::Open(k)) if *k == key)));
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Message::Installed(IM::Open(k)) if *k == key))
+    );
     send_all(&mut a, &core, msgs);
     assert_eq!(a.installed.opening.as_deref(), Some(key.as_str()));
     assert!(test::app(&a, &core).has_text("Opening…"));
@@ -251,7 +254,10 @@ fn the_other_packages_remove_takes_two_presses() {
     let _pin = test::dark();
     let (mut a, core) = (app(Demo::default(), Page::Installed), core());
     let msgs = click(&a, &core, "Remove");
-    assert!(msgs.iter().any(|m| matches!(m, Message::Installed(IM::Confirm(k)) if k == "pkg:yt-dlp")));
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Message::Installed(IM::Confirm(k)) if k == "pkg:yt-dlp"))
+    );
     send_all(&mut a, &core, msgs);
     assert!(test::app(&a, &core).has_text("Remove yt-dlp"));
     assert!(ops_shim::calls().is_empty());
@@ -306,7 +312,10 @@ fn nothing_installed_points_at_discover() {
     );
     assert!(test::app(&a, &core).has_text("Nothing installed yet"));
     let msgs = click(&a, &core, "Discover apps");
-    assert!(msgs.iter().any(|m| matches!(m, Message::Go(Page::Discover))));
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Message::Go(Page::Discover)))
+    );
 }
 
 #[test]
@@ -332,9 +341,7 @@ fn without_eeps_cards_the_page_keeps_its_four_lists() {
         assert!(ui.has_text("26.8.3.1 · Update available"));
         assert!(ui.has_text("15.2.0 · Command-line tool"));
         assert!(ui.has_text("AppImages · 2"));
-        assert!(ui.has_text(
-            "1.9.12 · Sep 15, 2025 · ~/.local/share/appimages/Obsidian.AppImage"
-        ));
+        assert!(ui.has_text("1.9.12 · Sep 15, 2025 · ~/.local/share/appimages/Obsidian.AppImage"));
         assert!(ui.has_text("Packages installed with Komble · 3"));
     }
     // Remove on a list row: two presses, as everywhere in Installed
@@ -410,7 +417,10 @@ fn update_all_runs_one_step_at_a_time_then_checks() {
     let _pin = test::dark();
     let (mut a, core) = (app(Demo::default(), Page::Updates), core());
     let msgs = click(&a, &core, "Update all");
-    assert!(msgs.iter().any(|m| matches!(m, Message::Updates(UM::UpdateAll))));
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Message::Updates(UM::UpdateAll)))
+    );
     send_all(&mut a, &core, msgs);
     assert!(a.updates.updating_all);
     assert!(test::app(&a, &core).has_text("Updating…"));
@@ -439,10 +449,15 @@ fn while_one_runs_every_action_waits() {
     let _ = a.update(&core, Message::Updates(UM::UpdateDesktop));
     let _ = a.update(&core, Message::Updates(UM::RefreshLists));
     assert!(ops_shim::calls().is_empty(), "nothing else starts");
-    assert!(!test::app(&a, &core).has_text("Update system"), "it says Updating…");
+    assert!(
+        !test::app(&a, &core).has_text("Update system"),
+        "it says Updating…"
+    );
     let msgs = click(&a, &core, "Check again");
     assert!(
-        !msgs.iter().any(|m| matches!(m, Message::Updates(UM::Check))),
+        !msgs
+            .iter()
+            .any(|m| matches!(m, Message::Updates(UM::Check))),
         "the button waits"
     );
 }
@@ -466,7 +481,10 @@ fn the_desktops_update_is_the_system_upgrade_when_ewe_delivers_it() {
 fn one_appimage_updates_alone_and_leaves_the_list_when_it_landed() {
     let _pin = test::dark();
     let (mut a, core) = (app(Demo::default(), Page::Updates), core());
-    let _ = a.update(&core, Message::Updates(UM::UpdateAppImage("obsidian".into())));
+    let _ = a.update(
+        &core,
+        Message::Updates(UM::UpdateAppImage("obsidian".into())),
+    );
     assert_eq!(ops_shim::calls(), ["update_appimage obsidian"]);
     let _ = a.update(
         &core,
@@ -497,7 +515,9 @@ fn one_eep_app_updates_on_its_own() {
     let _ = a.update(&core, Message::Updates(UM::UpdateEep("firefox".into())));
     assert_eq!(ops_shim::calls(), ["eep Update firefox"]);
     // eep at work: the row says how far
-    a.store.eep_busy.insert("eep:firefox".into(), "update".into());
+    a.store
+        .eep_busy
+        .insert("eep:firefox".into(), "update".into());
     a.store.progress.insert(
         "eep:firefox".into(),
         komble::model::store::Progress {
@@ -615,7 +635,10 @@ fn refresh_lists_then_checks() {
     let _pin = test::dark();
     let (mut a, core) = (app(Demo::default(), Page::Updates), core());
     let msgs = click(&a, &core, "Refresh lists");
-    assert!(msgs.iter().any(|m| matches!(m, Message::Updates(UM::RefreshLists))));
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Message::Updates(UM::RefreshLists)))
+    );
     send_all(&mut a, &core, msgs);
     assert!(a.updates.working);
     let _ = a.update(&core, Message::Updates(UM::Refreshed(Ok(String::new()))));

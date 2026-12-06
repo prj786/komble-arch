@@ -19,7 +19,10 @@ use crate::model::foryou::{hero_desc, pick_rows};
 
 /// A Group's header (`.ewe-section` with the overline title): an optional
 /// small action at the bottom right, at least `control-sm` tall.
-pub(crate) fn group_head<'a>(title: String, action: Option<Element<'a, Message>>) -> Element<'a, Message> {
+pub(crate) fn group_head<'a>(
+    title: String,
+    action: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
     let s = ewe::theme::tokens().size;
     let mut line =
         row![container(styled(Type::Overline, title).class(TextClass::Muted)).width(Length::Fill)]

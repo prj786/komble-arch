@@ -181,7 +181,11 @@ pub(crate) fn ghost_danger<'a>(
 
 /// A list row's Remove, two presses: ghost with the trash glyph, then the
 /// danger button naming the app (`confirming`).
-pub(crate) fn remove_button<'a>(armed: bool, name: &str, on_press: Message) -> Element<'a, Message> {
+pub(crate) fn remove_button<'a>(
+    armed: bool,
+    name: &str,
+    on_press: Message,
+) -> Element<'a, Message> {
     if armed {
         button(format!("Remove {name}"))
             .icon("trash-2")
@@ -709,12 +713,13 @@ fn lists<'a>(app: &'a Komble) -> Vec<Element<'a, Message>> {
     let armed = |k: &str| i.confirming.as_deref() == Some(k);
     let mut out: Vec<Element<'a, Message>> = Vec::new();
     let mut first = true;
-    let mut push = |out: &mut Vec<Element<'a, Message>>, title: String, rows: Vec<Element<'a, Message>>| {
-        let block = column![group_head(title, None), well(rows)].spacing(s.space_s);
-        // the first group sits right under the header
-        out.push(if first { block.into() } else { group(block) });
-        first = false;
-    };
+    let mut push =
+        |out: &mut Vec<Element<'a, Message>>, title: String, rows: Vec<Element<'a, Message>>| {
+            let block = column![group_head(title, None), well(rows)].spacing(s.space_s);
+            // the first group sits right under the header
+            out.push(if first { block.into() } else { group(block) });
+            first = false;
+        };
     // The desktop's own apps arrive as dependencies of the ewe package: no
     // Remove (pacman would refuse while ewe depends on them).
     if !l.first_party.is_empty() {
@@ -744,7 +749,11 @@ fn lists<'a>(app: &'a Komble) -> Vec<Element<'a, Message>> {
                 .into()
             })
             .collect();
-        push(&mut out, format!("ewe apps · {}", l.first_party.len()), rows);
+        push(
+            &mut out,
+            format!("ewe apps · {}", l.first_party.len()),
+            rows,
+        );
     }
     if app.store.eep_on || !l.eep.is_empty() {
         let rows = if l.eep.is_empty() {
@@ -770,7 +779,11 @@ fn lists<'a>(app: &'a Komble) -> Vec<Element<'a, Message>> {
                         }
                         _ => String::new(),
                     };
-                    let cli = if a.kind == "cli" { "Command-line tool" } else { "" };
+                    let cli = if a.kind == "cli" {
+                        "Command-line tool"
+                    } else {
+                        ""
+                    };
                     let act = match app.store.eep_busy.get(&key) {
                         Some(v) => busy(
                             match v.as_str() {
@@ -896,9 +909,7 @@ pub fn view<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
         };
         Some((at, tile_menu(&t, m.armed)))
     });
-    menu_at(body, open)
-        .on_close(wrap(M::MenuClosed))
-        .into()
+    menu_at(body, open).on_close(wrap(M::MenuClosed)).into()
 }
 
 #[cfg(test)]

@@ -399,12 +399,7 @@ impl Installed {
             .iter()
             .map(|d| (d.package.as_str(), d))
             .collect();
-        let komble: HashSet<&str> = self
-            .lists
-            .appimages
-            .iter()
-            .map(|e| e.id.as_str())
-            .collect();
+        let komble: HashSet<&str> = self.lists.appimages.iter().map(|e| e.id.as_str()).collect();
         let mut tiles: Vec<Tile> = cards
             .iter()
             .map(|c| self.describe(app, c, &ewe, &tracked, &komble))
@@ -482,7 +477,12 @@ impl Installed {
             // an AppImage Komble installed: Komble removes it
             let update = app.updates.appimages().iter().any(|u| u.id == ai);
             let removing = self.removing.contains(ai);
-            t.line = if update { "Update available" } else { "AppImage" }.into();
+            t.line = if update {
+                "Update available"
+            } else {
+                "AppImage"
+            }
+            .into();
             t.lit = update;
             t.busy = if removing {
                 "Removing…".into()
@@ -590,7 +590,10 @@ impl Installed {
     /// Nothing at all to list (InstalledLists' one empty state).
     pub fn nothing(&self) -> bool {
         let l = &self.lists;
-        l.first_party.is_empty() && l.appimages.is_empty() && l.tracked.is_empty() && l.eep.is_empty()
+        l.first_party.is_empty()
+            && l.appimages.is_empty()
+            && l.tracked.is_empty()
+            && l.eep.is_empty()
     }
 
     /// Every key needs.rs is asked about: the tiles' and the lists' rows.
@@ -744,9 +747,7 @@ fn start(backend: &Backend, id: String) -> Task<Result<(), String>> {
             Task::future(async move {
                 tokio::time::sleep(Duration::from_millis(500)).await; // ewe-lint: allow
                 if fail {
-                    Err(format!(
-                        "{id} is not installed (no card in /Applications)"
-                    ))
+                    Err(format!("{id} is not installed (no card in /Applications)"))
                 } else {
                     Ok(())
                 }
@@ -895,7 +896,11 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             }
             app.installed.menu = None;
             let tiles = app.installed.tiles(app);
-            match tiles.into_iter().find(|t| t.key == key).and_then(|t| t.take_away) {
+            match tiles
+                .into_iter()
+                .find(|t| t.key == key)
+                .and_then(|t| t.take_away)
+            {
                 Some(what) => take_away(app, what),
                 None => Task::none(),
             }
@@ -908,10 +913,13 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
             app.installed.confirming = None;
             let l = &app.installed.lists;
             let what = if let Some(id) = key.strip_prefix("ai:") {
-                l.appimages.iter().find(|a| a.id == id).map(|a| TakeAway::AppImage {
-                    id: a.id.clone(),
-                    name: a.name.clone(),
-                })
+                l.appimages
+                    .iter()
+                    .find(|a| a.id == id)
+                    .map(|a| TakeAway::AppImage {
+                        id: a.id.clone(),
+                        name: a.name.clone(),
+                    })
             } else if let Some(pkg) = key.strip_prefix("pkg:") {
                 Some(TakeAway::Package {
                     pkg: pkg.to_string(),
@@ -1105,7 +1113,11 @@ fn demo_cards(d: &Demo, eep_av: &Value, appimages: &[AppImage]) -> Vec<Card> {
     };
     let pac = |id: &str, name: &str, pkg: &str, icon: &str| Card {
         package: pkg.into(),
-        icon: if icon.is_empty() { String::new() } else { ico(icon) },
+        icon: if icon.is_empty() {
+            String::new()
+        } else {
+            ico(icon)
+        },
         ..sys(id, name, "pacman")
     };
     let mut out: Vec<Card> = Vec::new();
@@ -1255,11 +1267,25 @@ mod tests {
 
     #[test]
     fn names_sort_as_a_person_reads_them() {
-        let mut v = vec!["ewe Sync", "Zen Browser", "Dota 2", "Dota 10", "bluetooth", "Claude"];
+        let mut v = vec![
+            "ewe Sync",
+            "Zen Browser",
+            "Dota 2",
+            "Dota 10",
+            "bluetooth",
+            "Claude",
+        ];
         v.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(
             v,
-            vec!["bluetooth", "Claude", "Dota 2", "Dota 10", "ewe Sync", "Zen Browser"]
+            vec![
+                "bluetooth",
+                "Claude",
+                "Dota 2",
+                "Dota 10",
+                "ewe Sync",
+                "Zen Browser"
+            ]
         );
     }
 

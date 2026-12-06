@@ -39,11 +39,7 @@ fn spans<'a>(parts: Vec<Span>) -> Element<'a, Message> {
             .size(s.font_xs)
             .line_height(Pixels(s.line_xs))
             .wrapping(ewe::iced::widget::text::Wrapping::None);
-        if mono {
-            t.font(ewe::font::MONO)
-        } else {
-            t
-        }
+        if mono { t.font(ewe::font::MONO) } else { t }
     };
     let mut line = Row::new().align_y(Alignment::Center);
     for p in parts {
@@ -128,7 +124,11 @@ fn log<'a>(lines: &[String]) -> Element<'a, Message> {
         let tk = th.tokens();
         ewe::iced::widget::container::Style {
             background: Some(ewe::theme::bg(tk.color.surface_sunken)),
-            border: ewe::theme::outline(tk.color.border_subtle, tk.shape.border_1, tk.shape.primary),
+            border: ewe::theme::outline(
+                tk.color.border_subtle,
+                tk.shape.border_1,
+                tk.shape.primary,
+            ),
             ..Default::default()
         }
     }))
@@ -315,17 +315,17 @@ fn eep_group<'a>(app: &'a Komble) -> Option<Element<'a, Message>> {
                     }
                 }
                 let act: Element<'a, Message> = if app.store.eep_busy.contains_key(&key) {
-                    busy(match app.store.progress.get(&key).and_then(|p| p.percent()) {
-                        Some(n) => format!("Updating… {n}%"),
-                        None => "Updating…".into(),
-                    })
+                    busy(
+                        match app.store.progress.get(&key).and_then(|p| p.percent()) {
+                            Some(n) => format!("Updating… {n}%"),
+                            None => "Updating…".into(),
+                        },
+                    )
                 } else {
                     button("Update")
                         .icon("download")
                         .size(ControlSize::Sm)
-                        .on_press_maybe(
-                            (!u.eep_working).then(|| wrap(M::UpdateEep(e.id.clone()))),
-                        )
+                        .on_press_maybe((!u.eep_working).then(|| wrap(M::UpdateEep(e.id.clone()))))
                         .into()
                 };
                 row_of(

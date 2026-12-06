@@ -88,7 +88,12 @@ pub fn remove_package(app: &mut Komble, pkg: String, name: String) -> Task<Messa
 /// Updates' `updateOne(u)`: `update_appimage(id, token)` with `progress[id]`
 /// (downloading, "integrating"); "Updated **name** to latest"; the registry
 /// read again.
-pub fn update_appimage(app: &mut Komble, id: String, name: String, latest: String) -> Task<Message> {
+pub fn update_appimage(
+    app: &mut Komble,
+    id: String,
+    name: String,
+    latest: String,
+) -> Task<Message> {
     let _ = (name, latest);
     stub(app, format!("update_appimage {id}"))
 }
