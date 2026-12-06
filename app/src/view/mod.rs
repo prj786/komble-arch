@@ -122,12 +122,15 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
         Some(d) => modal_card(shell, detail::view(app, d, &layout), Message::CloseDetail),
         None => shell,
     };
+    // the plugin sheet (Plugins only), under every dialog: a second launch's
+    // wizard and the ops' conflict and restart dialogs come over it, as they
+    // did in 0.28 (the last one opened on top) — drawn above them, the sheet
+    // covered the wizard's Install button
+    let shell = plugin_sheet::layer(app, shell, &layout);
     // the ops' dialogs (conflict, restart) over the page and the app page
     let shell = ewe::widget::modal(shell, dialogs::layer(app));
     // the install wizard, and the drop zone while files hover
     let shell = wizard::layers(app, &layout, shell);
-    // the plugin sheet (Plugins only)
-    let shell = plugin_sheet::layer(app, shell, &layout);
     // the toasts over every layer (App.svelte: `.toasts` is the top layer, over
     // its dialogs), on a layer of their own so the window's widgets keep their
     // state when a toast comes or goes

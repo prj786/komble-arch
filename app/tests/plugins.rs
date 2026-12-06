@@ -689,3 +689,31 @@ fn settings_json_is_the_tauri_builds_file() {
     assert_eq!(raw["minimizeToTray"], true, "another key is left as it was");
     assert_eq!(settings::read(&ctx), p);
 }
+
+#[test]
+fn a_wizard_a_second_launch_opens_comes_over_the_plugin_sheet() {
+    use komble::services::aur::{DEMO_APPIMAGE, demo_file_info};
+    use komble::view::wizard::WizardMsg;
+    let _pin = test::dark();
+    // narrow: the floating sheet covers the window, the wizard's Cancel too
+    let core = test::core_sized::<Komble>(Size::new(560.0, 720.0));
+    let mut a = plugins_app(None);
+    send(&mut a, &core, Msg::Open("ewe.dock".into()));
+    let _ = komble::view::wizard::open_wizard(&mut a, DEMO_APPIMAGE.into());
+    let _ = a.update(
+        &core,
+        Message::Wizard(WizardMsg::Info(
+            DEMO_APPIMAGE.into(),
+            Ok(demo_file_info(DEMO_APPIMAGE)),
+        )),
+    );
+    assert_eq!(a.plugins.sheet, Some(Sheet::Plugin("ewe.dock".into())));
+    let mut ui = test::app(&a, &core);
+    ui.click_text("Cancel");
+    let msgs = ui.messages();
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Message::Wizard(WizardMsg::Close))),
+        "the wizard is on top and takes the click: {msgs:?}"
+    );
+}
