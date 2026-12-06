@@ -4,6 +4,7 @@
 //! cards on the pane's `surface-overlay`), a class in [`style`] built from
 //! tokens.
 
+pub mod aur;
 pub mod card;
 pub mod detail;
 pub mod dialogs;
@@ -15,6 +16,7 @@ pub mod placeholder;
 pub mod rail;
 pub mod style;
 pub mod updates;
+pub mod wizard;
 
 use ewe::iced::widget::{container, mouse_area, opaque, space, stack};
 use ewe::prelude::*;
@@ -108,6 +110,7 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
         Page::ForYou => foryou::view(app, &layout),
         Page::Installed => installed::view(app, &layout),
         Page::Updates => updates::view(app, &layout),
+        Page::Aur => aur::view(app, &layout),
         other => placeholder::view(other),
     };
     let shell = ewe::widget::app_shell(rail::view(app, &layout), page);
@@ -122,11 +125,13 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
         Some(d) => modal_card(shell, detail::view(app, d, &layout), Message::CloseDetail),
         None => shell,
     };
-    // the ops' dialogs (conflict, restart) over everything but the toasts
+    // the ops' dialogs (conflict, restart) over the page and the app page
     let shell = ewe::widget::modal(shell, dialogs::layer(app));
-    // the toasts over every layer (the page's toasts sat above its dialogs),
-    // on a layer of their own so the window's widgets keep their state when
-    // a toast comes or goes
+    // the install wizard, and the drop zone while files hover
+    let shell = wizard::layers(app, &layout, shell);
+    // the toasts over every layer (App.svelte: `.toasts` is the top layer, over
+    // its dialogs), on a layer of their own so the window's widgets keep their
+    // state when a toast comes or goes
     let toasts = toaster(
         space().width(Length::Fill).height(Length::Fill),
         &app.toasts,

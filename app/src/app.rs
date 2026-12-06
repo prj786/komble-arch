@@ -22,17 +22,21 @@ use komble_core::catalog::ReleaseInfo;
 use komble_core::{Ctx, store as kstore};
 use serde_json::Value;
 
+use crate::model::aur::Aur;
 use crate::model::demo::Demo;
 use crate::model::discover::{Discover, Next, Source};
 use crate::model::foryou::ForYou;
 use crate::model::installed::{self, Installed};
 use crate::model::updates::{self, Updates};
+use crate::model::wizard::Wizard;
 use crate::model::{Item, Page, Store};
 use crate::services::backend::{Backend, Need, Reply};
 use crate::services::events::{self, Event};
 use crate::services::icons::{self, Icons};
 use crate::services::launch::{Launch, Route};
 use crate::services::trace;
+use crate::view::aur::{self as aur_page, AurMsg};
+use crate::view::wizard::{self as wizard_view, WizardMsg};
 
 /// The version the rail's foot shows.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -129,6 +133,12 @@ pub enum Message {
     Installed(installed::Msg),
     /// Updates (model/updates.rs).
     Updates(updates::Msg),
+    /// The AUR page (view/aur.rs).
+    Aur(AurMsg),
+    /// The AppImage install wizard (view/wizard.rs).
+    Wizard(WizardMsg),
+    /// A drag over the window: enter, leave, drop (services/drop.rs).
+    Drop(ewe::transfer::DropEvent),
 }
 
 pub struct Komble {
@@ -140,6 +150,12 @@ pub struct Komble {
     pub detail: Option<Detail>,
     pub installed: Installed,
     pub updates: Updates,
+    /// The AUR page: search, the PKGBUILD review, the build, the queue.
+    pub aur: Aur,
+    /// The AppImage install wizard, while a file is handed over.
+    pub wizard: Option<Wizard>,
+    /// Files are dragged over the window: the drop zone shows.
+    pub drag_hover: bool,
     pub icons: Icons,
     pub toasts: Toasts<Message>,
     /// The launch (its route is applied; the shot flags stay).
@@ -203,6 +219,9 @@ impl Komble {
             detail: None,
             installed: Installed::default(),
             updates: Updates::default(),
+            aur: Aur::default(),
+            wizard: None,
+            drag_hover: false,
             icons: Icons::new(cache),
             toasts: Toasts::new(),
             launch,
@@ -535,6 +554,9 @@ impl Komble {
         if let Some(t) = crate::ops::scene(self, base) {
             return t;
         }
+        if let Some(t) = crate::aur_shots::scene(self, base) {
+            return t;
+        }
         // the filters the old harness typed or clicked (the eep source only
         // exists once eep answered, so all of it waits for the data)
         let (query, source) = match base {
@@ -709,8 +731,11 @@ impl App for Komble {
             );
         }
         tasks.push(crate::ops::start(&app));
-        // phase 2: an .AppImage opens the install wizard, a package file the
-        // local install view (launch.open)
+        // `komble <file>`: an .AppImage opens the install wizard, a package
+        // file the AUR page's installer
+        if let Some(path) = launch.open.as_deref() {
+            tasks.push(wizard_view::open(&mut app, path));
+        }
         (app, Task::batch(tasks))
     }
 
@@ -740,6 +765,8 @@ impl App for Komble {
             }
             Message::Event(e) => {
                 self.updates.event(&e);
+                aur_page::event(self, &e);
+                wizard_view::event(self, &e);
                 crate::ops::event(self, e)
             }
             Message::IconsWanted(w) => self.icons.wanted(w).map(Message::Icon),
@@ -762,8 +789,12 @@ impl App for Komble {
                 Task::none()
             }
             Message::Activated(l) => {
-                // a second launch: its route, its file (phase 2), the window raised
-                self.route(&l.route)
+                // a second launch: its route, its file, the window raised
+                let file = match l.open.as_deref() {
+                    Some(path) => wizard_view::open(self, path),
+                    None => Task::none(),
+                };
+                Task::batch([self.route(&l.route), file])
             }
             Message::Settings(t) => {
                 self.github_token = t;
@@ -796,11 +827,16 @@ impl App for Komble {
             }
             Message::Focused => Task::none(),
             Message::Escape => {
-                self.detail = None;
+                if !wizard_view::escape(self) {
+                    self.detail = None;
+                }
                 Task::none()
             }
             Message::Installed(m) => installed::update(self, m),
             Message::Updates(m) => updates::update(self, m),
+            Message::Aur(m) => aur_page::update(self, m),
+            Message::Wizard(m) => wizard_view::update(self, m),
+            Message::Drop(e) => wizard_view::dropped(self, e),
         }
     }
 
@@ -843,6 +879,7 @@ impl App for Komble {
             events::subscription().map(Message::Event),
             icons::subscription().map(Message::IconsWanted),
             self.toasts.subscription().map(Message::Toast),
+            crate::services::drop::subscription().map(Message::Drop),
             window::events().filter_map(|(_, e)| match e {
                 window::Event::Rescaled(f) => Some(Message::Rescaled(f)),
                 window::Event::Focused => Some(Message::Focused),

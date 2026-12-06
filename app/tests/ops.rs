@@ -157,7 +157,7 @@ fn the_aur_is_never_one_click_it_opens_the_review() {
     let aur = Item::from_package("brave-bin", "Web browser", "aur", "1.0-1", false);
     send(&mut a, &core, Op::Install(Box::new(aur)));
     assert_eq!(a.page, Page::Aur);
-    assert_eq!(a.store.aur_review.as_deref(), Some("brave-bin"));
+    assert_eq!(a.aur.reviewing.as_deref(), Some("brave-bin"));
     assert!(a.store.busy_pkgs.is_empty());
 }
 
@@ -316,8 +316,8 @@ fn an_aur_pick_queues_the_other_aur_picks_behind_its_review() {
         Op::InstallPick("spotify".into(), "aur".into()),
     );
     assert_eq!(a.page, Page::Aur);
-    assert_eq!(a.store.aur_review.as_deref(), Some("spotify"));
-    assert_eq!(a.store.aur_queue, ["stremio-linux-shell"]);
+    assert_eq!(a.aur.reviewing.as_deref(), Some("spotify"));
+    assert_eq!(a.aur.queue, ["stremio-linux-shell"]);
 }
 
 fn conflicts() -> Value {

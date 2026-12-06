@@ -69,10 +69,6 @@ pub struct Store {
     /// What still has to restart after an upgrade (`RestartNeed`): Updates
     /// keeps its alert until it is acted on; the dialog shows it once.
     pub restart_need: Option<Restart>,
-    /// An AUR package whose PKGBUILD review the AUR page opens (the page
-    /// takes it), and the rest of a restore's AUR list behind it.
-    pub aur_review: Option<String>,
-    pub aur_queue: Vec<String>,
     /// The last `install-log` of a build, by package (the AUR page's log).
     pub build_log: HashMap<String, String>,
     /// The streamed lines of an in-app ewe update (`ewe-update`), the last 400.

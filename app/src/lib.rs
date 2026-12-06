@@ -9,6 +9,7 @@
 //! - [`services`]: the back end's answers and events, app icons, the launch.
 
 pub mod app;
+pub mod aur_shots;
 pub mod model;
 pub mod ops;
 /// The ops slice's calls, until the merge (`ops.rs` replaces it).

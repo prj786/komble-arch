@@ -314,6 +314,16 @@ The ops (phase 2), against the 15 ops scenes:
   "Relaunch Komble" execs `komble --updates` (Tauri's restart repeated the launch's arguments);
   a window brought back by a second launch keeps the app's state and opens on Discover or the
   launch's page (the page was built anew).
+- (aur + wizard + drops) "Installing…" in the wizard's footer is libewe's loading button
+  (the primary fill with an on-accent spinner, "busy, not disabled" per the Button card);
+  the page drew it disabled. A toast is one line with an ellipsis (libewe's Toast); the
+  page clamped a long one (a makepkg failure) to three lines. In `rich_text` a span in
+  Geist Mono (the signing key, `gpg --recv-keys`) is followed by ~4 px more than WebKit
+  leaves. The Step indicator's 1 px lines land on a half pixel (two lighter rows). The
+  PKGBUILD box shows libewe's scrollbars while it can scroll; the log text cannot be
+  selected (WebKit's `pre` could). The skip-signature checkbox is drawn disabled while a
+  build runs (the page disabled it but its checkbox did not look it). Geist sets a few px
+  wider in iced, so the wizard's 15 px description wraps a word earlier.
 
 ## Gotchas met in phase 1
 
@@ -352,6 +362,16 @@ The ops (phase 2), against the 15 ops scenes:
   for every test running beside it — only one test holds it.
 - **bash**: `${2:-new Promise(() => {})}` ends at the first `}`; mock-shots.sh's `hang` sets its
   default on a line of its own.
+- **(phase 2, aur) A widget operation neither relayouts nor redraws.** `snap_to_end` on
+  the page's scrollable (the `-end` scenes) moved the offset but the headless window kept
+  the old frame until something else redrew; a no-op message after the operation
+  (`Message::Painted`) makes the runtime draw it.
+- **(phase 2, aur) `click_text` finds the first match.** The Step indicator says
+  "Install" and "Done" too, so the wizard's footer button has an id
+  (`view::wizard::PRIMARY`) and tests click that.
+- **(phase 2, aur) A `drag_area` is not a window-wide drop.** With `on_drop_files` and no
+  `drop_target` under the pointer it answers "no drop", and it has no hover callback;
+  Komble listens to `ewe::transfer::drops()` itself (services/drop.rs).
 
 ## libewe: gaps met (no libewe change was needed for phase 1)
 
@@ -377,6 +397,18 @@ The ops (phase 2), against the 15 ops scenes:
 - (ops) The runtime: a window of kind `MAIN` opened after the main one closed should become the
   main window (`core.window`, `window_size`, the raise on `activate`).
 - (ops) `inline_alert` with a description and no title (For you's install note).
+
+- (aur + wizard + drops) `inline_alert` takes its body as a string; the PGP alert (code
+  spans) and the build-failure alert (a log) build the same layout app-side
+  (`view::aur::alert`). Candidate: `inline_alert(..).content(element)`. `install_wizard`
+  fills its parent and its footer is Back / Continue with an arrow; the floating wizard
+  with Cancel / Install (a leading icon) / Done is built app-side from `step_indicator`,
+  `shell::mark` and buttons. Candidates: `install_wizard(..).floating()` (content height,
+  `shadow-float`) and footer actions the app gives. `file_row` always draws a remove
+  button; the wizard's file (`.ewe-file`, none) is app-side. `file_drop_zone` cannot fill
+  its parent's height; the window-wide zone is a container with the Dragging look
+  (`style::drop_zone_over`). A loading button cannot look disabled. The Step indicator's
+  lines are not snapped to whole pixels.
 
 ## Phase 2: the split
 
@@ -436,6 +468,53 @@ marked).
   stand-in (`ops::fake`, `Demo { hold, fail, conflict, restart }`) answers every
   transaction with dev-mock.html's events — nothing is installed in a test or a
   shot.
+### aur + wizard + drops (`komble/aur`): what it is and what the merge must know
+
+**Files.** `view/aur.rs` (AurInstall.svelte: the page, `AurMsg`, `update`, `review()`,
+`take_package()`, `event()`), `model/aur.rs` (its state; **the review gate**:
+`Aur::can_build` / `start_build` — nothing builds unless a PKGBUILD is open, its text is
+in and nothing else runs; the Build message is refused otherwise), `view/wizard.rs` +
+`model/wizard.rs` (InstallWizard.svelte, `WizardMsg`, the drop zone layer, `open()` for a
+handed-over file, `escape()`, `dropped()`), `services/drop.rs` (what a drop or a path
+opens), `services/aur.rs` (the questions: AUR RPC search, PKGBUILD, .SRCINFO, AppImage
+file info, Real + Demo), `services/ops_shim.rs` (**a stand-in**: the three installs this
+slice starts — `aur_install`, `install_package_file`, `install_local_appimage` — as the
+core runs them), `aur_shots.rs` (the scenes), `tests/aur.rs`. Shared files: one arm each
+in `app.rs` (`Message::{Aur, Wizard, Drop}`, the fields `aur`, `wizard`, `drag_hover`,
+the drop subscription, `Event` → `aur::event` + `wizard::event`, `Activated` / `init` →
+`wizard::open(launch.open)`, Esc → `wizard::escape` first, `shot()` → `aur_shots::scene`),
+`view/mod.rs` (the Aur page arm; the wizard + drop layers; **the toaster moved above
+every layer**, App.svelte's `.toasts` z-index 60), `view/style.rs` (a block at the end:
+`log_on_alert`, `wizard_floating`, `drop_zone_over`, `file_box`).
+
+**Drops** come from `ewe::transfer::drops()` (enter / motion → `respond(accept Copy)` +
+the zone; leave; drop → the paths), not a `drag_area`: Komble takes files anywhere in the
+window, and a `drag_area` answers "no drop" outside a `drop_target` and does not tell the
+app a drag hovers. Always a copy: the file stays where it was.
+
+**Merging with ops** (`komble/ops` has `Op::Review` → `store.aur_review` /
+`store.aur_queue` → `Go(Aur)`, `ops::event`, `self.say(..)`):
+
+- Keep one review path: ops' `review()` calls `crate::view::aur::review(self, pkg,
+  queue)` (`Some(queue)` from For you — the file's other missing AUR apps, or the other
+  AUR picks for a pick; `None` elsewhere: a Discover review leaves the queue as it is),
+  and `store.aur_review` / `store.aur_queue` go (the page keeps its queue in
+  `app.aur.queue`); or keep ops' fields and have `go(Page::Aur)` take them into
+  `aur::review`. This branch's guarded arms (`Op::Review`, `Op::InstallPick(_, "aur")`,
+  `Op::InstallManifest(aur app)` in `Komble::op`, `aur_queue_for`) then go.
+- The ops API has no op for an AUR build, a package file or a local AppImage: move
+  `services/ops_shim.rs`'s three into ops as ops (`AurBuild { pkg, skip_pgp }`,
+  `InstallFile(path)`, `InstallLocalAppImage { path, name, version }`), keeping the
+  answers the page needs (`AurMsg::Built`, `AurMsg::LocalInstalled`,
+  `WizardMsg::Installed`); the core already holds `util::Working` during each and pokes
+  the shell after the privileged run, so ops' window-close behaviour covers them.
+- `Message::Event`: call `aur::event` and `wizard::event` beside `ops::event` (the page's
+  stage and log follow the review's package; the wizard's "Adding it to your app menu…"
+  follows `install-progress` phase `integrating` for its slug).
+- Toasts: `aur::{success, danger, info}` are stores.js `toast()` as ops' `say()` is;
+  switch to `say` at the merge.
+- `view::window` (both changed it): shell → app page → ops' dialogs → the wizard and the
+  drop zone → the toasts on top.
 
 ## Status
 
@@ -513,3 +592,16 @@ marked).
     the widget's end; a focusable's focus as state or a message (focus-within: ⋯ and the Menu
     key); a ghost button in the danger tone (built here, `view::installed::ghost_danger`); a
     virtual section inside a scrolling page; `has_text` over rich text.
+- 2026-12-06: **phase 2, aur + wizard + drops** on `komble/aur` (the section above): the
+  AUR page (search, the PKGBUILD review gate, .SRCINFO keys, skip-signature, the build's
+  stage and log, a failed build kept on the card, the restore queue, the package-file
+  installer with the portal's Browse…), the AppImage wizard (Details → Install → Done,
+  eep's variant, the name check, the failure), drops over the window and `komble <file>`
+  (cold start and a second launch). 29 scenes (`aur*`, `wizard*`, `drop*`, narrow 700/560
+  of the page, the review, the wizard and the zone) side by side with 0.28 in dark and
+  light, every pair looked at — the states the phase-0 set lacked were shot from the
+  dev mock with its invoke patched in the page (scratch `p2-aur/scripts/extra_jobs.py`);
+  9 UI tests (the gate, the wizard's steps, drops, `komble <file>`, the queues) + 10 unit
+  tests; clippy `-D warnings`, fmt, the token lint. The real back end opened a file given
+  on the command line in headless cage with logging stubs (only read-only calls ran).
+  Installs go through `services/ops_shim.rs` until the merge.

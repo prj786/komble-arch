@@ -20,7 +20,7 @@
 //! | op | what (0.28) |
 //! |---|---|
 //! | `Install(item)` / `InstallCurated(item)` / `Update(item)` / `Remove(item)` | AppCard, CuratedCard, AppDetail (remove: two presses, 4 s apart at most) |
-//! | `Review(pkg)` | the PKGBUILD review: `store.aur_review` (+ `aur_queue`), the AUR page |
+//! | `Review(pkg)` | the PKGBUILD review: `view::aur::review` opens it on the AUR page (For you's queue behind it) |
 //! | `InstallPick`, `DismissPick`, `InstallMissing`, `InstallManifest`, `FixNeed{..}` | For you, AppNeeds |
 //! | `Eep(verb, apps)` | `eepRun(verb, apps)` — Installed's remove / hide, Updates' eep updates |
 //! | `RemovePackage{pkg,name}`, `RemoveAppImage{id,name}`, `UpdateAppImage{id,name,latest}` | Installed's and Updates' rows |
@@ -397,17 +397,17 @@ impl Komble {
             }
             Op::Remove(item) => self.remove(*item, then),
             Op::Review(pkg) => {
-                // For you walks the rest of the file's AUR list after it
-                if self.page == Page::ForYou {
-                    self.store.aur_queue = self
-                        .foryou
+                // For you walks the rest of the file's AUR list after it;
+                // elsewhere (Discover, the app's page) the queue stays as it is
+                let queue = (self.page == Page::ForYou && self.detail.is_none()).then(|| {
+                    self.foryou
                         .missing()
                         .iter()
                         .filter(|a| a.aur && a.name != pkg)
                         .map(|a| a.name.clone())
-                        .collect();
-                }
-                self.review(pkg, then)
+                        .collect()
+                });
+                self.review(pkg, queue, then)
             }
             Op::InstallPick(pkg, source) => self.install_pick(pkg, source, then),
             Op::DismissPick(pkg) => self.job(Job::DismissPick(pkg), |result| Done::Dismissed {
@@ -570,7 +570,7 @@ impl Komble {
         }
         // AUR packages build from a PKGBUILD the person reviewed, never one-click
         if item.is_aur() {
-            return self.review(item.pkg.clone(), then);
+            return self.review(item.pkg.clone(), None, then);
         }
         if item.is_pkg() {
             let name = if curated {
@@ -713,13 +713,12 @@ impl Komble {
         Task::batch([say, run])
     }
 
-    /// Hand an AUR package to its PKGBUILD review (the AUR page takes
-    /// `store.aur_review`).
-    fn review(&mut self, pkg: String, then: Then) -> Task<Message> {
-        self.store.aur_review = Some(pkg);
-        self.detail = None;
-        self.page = Page::Aur;
-        Task::batch([Task::done(Message::Go(Page::Aur)), finish(then)])
+    /// Hand an AUR package to its PKGBUILD review on the AUR page (the one
+    /// review path: `view::aur::review`); `queue` is the rest of a restore's
+    /// AUR list (`None` leaves the page's queue as it is).
+    fn review(&mut self, pkg: String, queue: Option<Vec<String>>, then: Then) -> Task<Message> {
+        let open = crate::view::aur::review(self, pkg, queue);
+        Task::batch([open, finish(then)])
     }
 
     // ---- For you -------------------------------------------------------------
@@ -730,12 +729,12 @@ impl Komble {
         let row = rows.iter().find(|r| r.pkg == pkg).cloned();
         if source == "aur" {
             // the review gate, as everywhere; the other AUR picks queue behind it
-            self.store.aur_queue = rows
+            let queue = rows
                 .iter()
                 .filter(|r| r.source == "aur" && r.pkg != pkg)
                 .map(|r| r.pkg.clone())
                 .collect();
-            return self.review(pkg, then);
+            return self.review(pkg, Some(queue), then);
         }
         let name = row.as_ref().map_or_else(|| pkg.clone(), |r| r.name.clone());
         self.foryou.busy = pkg.clone();
