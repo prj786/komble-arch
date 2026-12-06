@@ -118,13 +118,6 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
         Page::Settings => settings::view(app, &layout),
     };
     let shell = ewe::widget::app_shell(rail::view(app, &layout), page);
-    let shell: Element<'a, Message> = match (app.launch.shot_width, app.launch.shot_height) {
-        (None, None) => shell,
-        (w, h) => container(shell)
-            .width(w.map_or(Length::Fill, Length::Fixed))
-            .height(h.map_or(Length::Fill, Length::Fixed))
-            .into(),
-    };
     let shell = match &app.detail {
         Some(d) => modal_card(shell, detail::view(app, d, &layout), Message::CloseDetail),
         None => shell,
@@ -151,7 +144,16 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
         bottom: lift,
         ..Padding::ZERO
     });
-    stack![shell, toasts].into()
+    let root: Element<'a, Message> = stack![shell, toasts].into();
+    // `--shot-width/height`: the whole window at that size, every layer in it
+    // (the dialogs' layer fills what it is given)
+    match (app.launch.shot_width, app.launch.shot_height) {
+        (None, None) => root,
+        (w, h) => container(root)
+            .width(w.map_or(Length::Fill, Length::Fixed))
+            .height(h.map_or(Length::Fill, Length::Fixed))
+            .into(),
+    }
 }
 
 /// `card` centred over a scrim that covers `base`: the app page is a large

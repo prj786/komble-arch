@@ -400,8 +400,17 @@ fn demo_manifest() -> Value {
 
 /// `--shot=settings…`: the page (eep read as on mount), `-eepnotready`,
 /// `-advanced` (Show advanced options on, scrolled down as the reference
-/// is), `-end` (scrolled to the bottom).
+/// is), `-end` (scrolled to the bottom); `toast-success`: Save settings
+/// pressed (its toast).
 pub fn scene(app: &mut Komble, base: &str) -> Option<Task<Message>> {
+    if base == "toast-success" {
+        // Save settings pressed: the toast every page's `say` puts up
+        let saved = app.prefs.draft.clone();
+        return Some(Task::batch([
+            shown(app),
+            update(app, Msg::Saved(Ok(saved))),
+        ]));
+    }
     let rest = base.strip_prefix("settings")?;
     if rest.contains("advanced") {
         app.prefs.draft.advanced_mode = true;

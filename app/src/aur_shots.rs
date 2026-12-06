@@ -5,10 +5,7 @@
 //! never reaches by itself (a search that never answers, a build that fails)
 //! is set on the model directly.
 
-use std::time::Duration;
-
 use ewe::iced::Task;
-use ewe::iced::widget::Id;
 use komble_core::pacman::AurMeta;
 
 use crate::app::{Komble, Message};
@@ -155,16 +152,7 @@ fn read(app: &mut Komble, meta: Option<AurMeta>) {
     app.aur.meta_read(VSCODE, meta);
 }
 
-/// The page scrolled to its end once the scene is drawn. A widget operation
-/// neither relayouts nor redraws: a message after it (one that changes
-/// nothing) makes the runtime draw the scrolled page.
+/// The page scrolled to its end once the scene is drawn.
 fn to_end() -> Task<Message> {
-    Task::future(async {
-        tokio::time::sleep(Duration::from_millis(300)).await; // ewe-lint: allow
-    })
-    .discard()
-    .chain(ewe::iced::widget::operation::snap_to_end(Id::new(
-        aur::PAGE,
-    )))
-    .chain(Task::done(Message::Painted))
+    crate::model::plugins::to_end(aur::PAGE)
 }

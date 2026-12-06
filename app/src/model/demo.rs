@@ -452,7 +452,13 @@ pub fn eep_update_count(d: &Demo) -> usize {
     if d.no_eep || d.empty {
         return 0;
     }
-    eep_available(d)["apps"]
+    // `eep updates --count` reads what is installed, not the server's list
+    // (`?eepdown` empties only the list)
+    let up = Demo {
+        eep_down: false,
+        ..d.clone()
+    };
+    eep_available(&up)["apps"]
         .as_array()
         .map(|a| {
             a.iter()

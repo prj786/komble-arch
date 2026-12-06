@@ -25,7 +25,19 @@ if [ ${#scenes[@]} -eq 0 ]; then
     plugins-sheet-dock plugins-sheet-dock-armed plugins-sheet-sysmon plugins-sheet-clock
     plugins-sheet-weather plugins-sheet-notes plugins-sheet-vpn plugins-sheet-clipboard
     plugins-sheet-passwords plugins-sheet-media narrow-700-plugins narrow-560-plugins
-    settings settings-end settings-eepnotready settings-advanced)
+    settings settings-end settings-eepnotready settings-advanced toast-success
+    ops-installing ops-failed ops-installed ops-installing-appimage ops-installing-repo
+    ops-detail-installing ops-detail-updating ops-detail-confirm ops-detail-removing
+    ops-foryou-installing ops-foryou-failed ops-needs-fixing conflict restart ops-restart-komble
+    installed installed-needs installed-empty installed-nocards installed-menu installed-menu-armed
+    installed-busy installed-many toast-error
+    updates updates-end updates-uptodate updates-checking updates-nocontrib updates-restart updates-busy
+    narrow-700-installed narrow-560-installed narrow-700-updates narrow-560-updates
+    aur aur-search aur-searching aur-fetching aur-review aur-review-end aur-review-nokeys
+    aur-building aur-building-end aur-error aur-error-end aur-queue aur-local
+    wizard wizard-noname wizard-eep wizard-installing wizard-done wizard-error drop drop-other
+    narrow-700-aur narrow-560-aur narrow-700-aur-review narrow-560-aur-review
+    narrow-700-wizard narrow-560-wizard narrow-700-drop narrow-560-drop)
 fi
 mkdir -p "$dir/new" "$dir/home" "$dir/icon-cache"
 for scene in "${scenes[@]}"; do

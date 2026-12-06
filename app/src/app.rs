@@ -668,8 +668,12 @@ impl Komble {
                 self.page = p;
             }
         }
-        if base == "toast-error" {
-            self.page = Page::Installed;
+        match base {
+            "toast-error" => self.page = Page::Installed,
+            "toast-success" => self.page = Page::Settings,
+            // the ops' Updates scenes: the page as it opens, under the dialog
+            "conflict" | "restart" | "ops-restart-komble" => self.page = Page::Updates,
+            _ => {}
         }
         match self.page {
             Page::Installed => tasks.push(installed::open(self)),

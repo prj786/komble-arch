@@ -2329,17 +2329,9 @@ pub fn scene(app: &mut Komble, scene: &str) -> Option<Task<Message>> {
             ops.into_iter()
                 .fold(open, |t, o| t.chain(Task::done(Message::Ops(o))))
         }
-        "conflict" => {
-            app.page = Page::Updates;
-            app.op(Op::UpgradeSystem {
-                repo: true,
-                aur: false,
-            })
-        }
-        "restart" | "ops-restart-komble" => {
-            app.page = Page::Updates;
-            app.op(Op::RestartState)
-        }
+        // Updates opened (scene_start), its check in: "Update system" pressed
+        "conflict" => Task::done(Message::Updates(crate::model::updates::Msg::UpdateSystem)),
+        "restart" | "ops-restart-komble" => app.op(Op::RestartState),
         "ops-foryou-installing" | "ops-foryou-failed" => {
             app.page = Page::ForYou;
             app.op(Op::InstallManifest("inkscape".into()))

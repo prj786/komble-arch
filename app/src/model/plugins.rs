@@ -1677,6 +1677,9 @@ pub fn to_end(id: &'static str) -> Task<Message> {
         tokio::time::sleep(Duration::from_millis(300)).await; // ewe-lint: allow
     })
     .then(move |()| ewe::iced::widget::operation::snap_to_end(id))
+    // a widget operation neither relayouts nor redraws: a message after it
+    // (one that changes nothing) makes the runtime draw the scrolled page
+    .chain(Task::done(Message::Painted))
 }
 
 /// `--shot=plugins…`: the page as `scripts/mock-shots.sh` clicks it (the dev
