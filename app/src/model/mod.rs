@@ -7,10 +7,12 @@ pub mod demo;
 pub mod discover;
 pub mod format;
 pub mod foryou;
+pub mod installed;
 pub mod item;
 pub mod names;
 pub mod search;
 pub mod store;
+pub mod updates;
 
 pub use item::{Item, Kind};
 pub use store::Store;

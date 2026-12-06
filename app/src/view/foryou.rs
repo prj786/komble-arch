@@ -19,7 +19,7 @@ use crate::model::foryou::{hero_desc, pick_rows};
 
 /// A Group's header (`.ewe-section` with the overline title): an optional
 /// small action at the bottom right, at least `control-sm` tall.
-fn group_head<'a>(title: String, action: Option<Element<'a, Message>>) -> Element<'a, Message> {
+pub(crate) fn group_head<'a>(title: String, action: Option<Element<'a, Message>>) -> Element<'a, Message> {
     let s = ewe::theme::tokens().size;
     let mut line =
         row![container(styled(Type::Overline, title).class(TextClass::Muted)).width(Length::Fill)]
@@ -82,7 +82,7 @@ fn app_row<'a>(
 /// A list well (`.ewe-list` inside the pane): `surface-overlay`, 1px
 /// `border-subtle`, `rounded`, 4px inside the border, rows 2px apart, no
 /// dividers.
-fn well<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+pub(crate) fn well<'a>(rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
     let t = ewe::theme::tokens();
     let s = &t.size;
     container(
@@ -367,7 +367,7 @@ fn manifest_groups<'a>(app: &'a Komble) -> Vec<Element<'a, Message>> {
 
 /// `.group`: 16px above a group (8 more than the page's gap) — except the
 /// first block under the header, which `picks_group` is and needs none.
-fn group<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+pub(crate) fn group<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     let s = ewe::theme::tokens().size;
     container(content)
         .padding(Padding {
@@ -379,7 +379,7 @@ fn group<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
 }
 
 /// `.note`: an explanatory line under a group, 8px in.
-fn note<'a>(words: &'static str) -> Element<'a, Message> {
+pub(crate) fn note<'a>(words: &'static str) -> Element<'a, Message> {
     let s = ewe::theme::tokens().size;
     container(ewe::typography::caption(words).class(TextClass::Muted))
         .padding(Padding::from([0.0, s.space_s]))

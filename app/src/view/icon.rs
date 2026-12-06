@@ -49,6 +49,19 @@ pub fn app_icon<'a>(
     package: bool,
     side: Side,
 ) -> Element<'a, Message> {
+    app_icon_on(app, name, src, package, side, false)
+}
+
+/// [`app_icon`] on something hovered (Installed's tile): the initial's tile
+/// one step further (`surface-pressed`), so it does not melt into the hover.
+pub fn app_icon_on<'a>(
+    app: &Komble,
+    name: &str,
+    src: &str,
+    package: bool,
+    side: Side,
+    hovered: bool,
+) -> Element<'a, Message> {
     let px = side.px();
     let device = (px * app.scale).round().max(1.0) as u32;
     if let Some(handle) = app.icons.show(src, device) {
@@ -78,6 +91,6 @@ pub fn app_icon<'a>(
     };
     container(inner)
         .center(px)
-        .class(style::app_tile(px, false))
+        .class(style::app_tile(px, hovered))
         .into()
 }
