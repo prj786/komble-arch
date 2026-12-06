@@ -1574,8 +1574,9 @@ fn progress_event(id: &str, phase: &str, done: u64, total: u64) -> Message {
 /// `Demo::fail` failing it halfway, `Demo::hold` stopping it there for a
 /// `--shot`. Nothing is installed.
 async fn fake(d: &Demo, job: &Job, out: &mut Sender<Message>) -> Result<Value, String> {
-    let step = Duration::from_millis(100);
-    let a_while = Duration::from_millis(700);
+    // the mock's pace (its `later()` and its fetch steps), not motion
+    let step = Duration::from_millis(100); // ewe-lint: allow
+    let a_while = Duration::from_millis(700); // ewe-lint: allow
     let hold = || std::future::pending::<Result<Value, String>>();
     match job {
         Job::InstallAppImage(_) | Job::UpdateAppImage(_) => {

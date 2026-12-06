@@ -183,6 +183,45 @@ scene toast-success "pane=Settings" 1280 "__shot.clickText('.ewe-btn', /Save set
 expect toast-success "$(has '.ewe-toast' 'Saved the settings')"
 scene toast-error "pane=Installed&eepfail=start" 1280 "document.querySelector('.app-tile__open:not([disabled])')?.click()"
 expect toast-error "$(has '.ewe-toast' 'is not installed')"
+# ops: installs, updates and removals in flight, done and failed. A state in
+# flight is set the way a transaction sets it (the page's own stores, Vite's one
+# module per URL); `hang` makes one command of the mock never answer (or fail)
+# and keeps For you's ensureCurrent from upgrading first; the disarm of the
+# app page's Remove (4 s) is put off so the armed button stays for the shot.
+st="import('/src/lib/stores.js').then((m) => {"
+hang() {
+  local answer=${2:-}
+  [ -n "$answer" ] || answer='new Promise(() => {})'
+  echo "(() => { const i = window.__TAURI_INTERNALS__, inv = i.invoke; i.invoke = (c, a) => c === 'list_upgradable' ? Promise.resolve([]) : c === '$1' ? $answer : inv(c, a); return true; })()"
+}
+half="phase: 'downloading', downloaded: 3, total: 6"
+firefox="__shot.clickText('.ewe-appcard', /Firefox/)"
+scene ops-installing "" 1280 "$st m.progress.set({ 'eep:calculator': { id: 'eep:calculator', $half }, 'eep:firefox': { id: 'eep:firefox', $half } }); m.eepBusy.set({ 'eep:calculator': 'install', 'eep:firefox': 'update' }); m.toast('Updating **Firefox**. You may be asked for your password…', 'info', 600000); })"
+expect ops-installing "$(has '.ewe-appcard' 'Installing… 50%') && $(has '.ewe-appcard' 'Updating… 50%') && $(has '.ewe-toast' 'Updating')"
+scene ops-installing-appimage "" 1280 "$(seg AppImages)" "$st m.progress.set({ zed: { id: 'zed', phase: 'downloading', downloaded: 42, total: 100 }, kdenlive: { id: 'kdenlive', phase: 'integrating', downloaded: 0, total: 0 } }); })"
+expect ops-installing-appimage "__shot.seg('AppImages') && $(has '.ewe-appcard' 'Installing… 42%') && $(has '.ewe-appcard' 'Adding to the app menu')"
+scene ops-installing-repo "" 1280 "$(seg Repositories)" "$st m.setPkgBusy('gimp-help-en', true); m.toast('Installing **gimp-help-en**. You may be asked for your password…', 'info', 600000); })"
+expect ops-installing-repo "__shot.seg('Repositories') && $(has '.ewe-appcard' 'Installing…') && $(has '.ewe-toast' 'gimp-help-en')"
+scene ops-detail-installing "" 1280 "$(seg AppImages)" "document.querySelector('.ewe-appcard')?.click()" "$st m.progress.set({ zed: { id: 'zed', phase: 'downloading', downloaded: 42, total: 100 } }); })"
+expect ops-detail-installing "$(has "$detail" 'Downloading')"
+scene ops-detail-updating "" 1280 "$firefox" "$st m.progress.set({ 'eep:firefox': { id: 'eep:firefox', $half } }); m.eepBusy.set({ 'eep:firefox': 'update' }); m.toast('Updating **Firefox**. You may be asked for your password…', 'info', 600000); })"
+expect ops-detail-updating "$(has "$detail" 'Updating… 50%')"
+scene ops-detail-confirm "" 1280 "$firefox" "window.setTimeout = ((t) => (f, ms, ...a) => t(f, ms === 4000 ? 1e8 : ms, ...a))(window.setTimeout)" "__shot.clickText('$detail .ewe-btn', /Remove\\s*\$/)"
+expect ops-detail-confirm "$(has "$detail" 'Remove Firefox')"
+scene ops-detail-removing "" 1280 "$firefox" "$st m.eepBusy.set({ 'eep:firefox': 'remove' }); m.toast('Removing **Firefox**. You may be asked for your password…', 'info', 600000); })"
+expect ops-detail-removing "$(has "$detail" 'Removing…') && $(has '.ewe-toast' 'Removing')"
+scene ops-failed "eepfail=install" 1280 "__shot.clickText('.ewe-appcard .ewe-btn', /Install/)"
+expect ops-failed "$(has '.ewe-toast' 'nix-store')"
+scene ops-installed "" 1280 "__shot.clickText('.ewe-appcard .ewe-btn', /Install/)"
+expect ops-installed "$(has '.ewe-toast' 'Installed')"
+scene ops-restart-komble "pane=Updates" 1280 "$st m.restartNeed.set({ level: 'komble', reasons: ['komble is this app'], packages: ['komble'] }); })"
+expect ops-restart-komble "$(has '.ewe-dialog__title' 'Relaunch Komble')"
+scene ops-foryou-installing "pane=For you" 1280 "$(hang install_package)" "__shot.clickText('.ewe-row .ewe-btn', /Install/)"
+expect ops-foryou-installing "$(has '.ewe-appwin__pane' 'Installing inkscape')"
+scene ops-foryou-failed "pane=For you" 1280 "$(hang install_package "Promise.reject('error: target not found: inkscape')")" "__shot.clickText('.ewe-row .ewe-btn', /Install/)"
+expect ops-foryou-failed "$(has '.ewe-appwin__pane' 'target not found')"
+scene ops-needs-fixing "needs" 1280 "$stremio" "$(hang fix_app_need)" "__shot.clickText('$detail .ewe-btn', /streaming server/)"
+expect ops-needs-fixing "$(has "$detail" 'Getting it')"
 # narrow windows: the rail is icons below 720 px
 for w in 700 560; do
   scene "narrow-$w-discover" "" "$w"

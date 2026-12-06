@@ -128,6 +128,14 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
         &app.toasts,
         Message::Toast,
     );
+    // `.toasts { bottom: space-s + space-xs }`: the toaster stands at
+    // `window-gap`, the page's toasts stood that much higher
+    let s = ewe::theme::tokens().size;
+    let lift = (s.space_s + s.space_xs - s.window_gap).max(0.0);
+    let toasts = container(toasts).padding(Padding {
+        bottom: lift,
+        ..Padding::ZERO
+    });
     stack![shell, toasts].into()
 }
 

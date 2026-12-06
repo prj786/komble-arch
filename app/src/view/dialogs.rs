@@ -14,6 +14,7 @@ use ewe::iced::font::Weight;
 use ewe::iced::widget::{Column, container, row, space, text};
 use ewe::prelude::*;
 use ewe::theme::{Container, Text as TextClass};
+use ewe::typography::styled;
 use ewe::widget::{Dialog, alert_dialog, dialog};
 use komble_core::pacman::Conflict;
 
@@ -121,13 +122,13 @@ fn reasons<'a>(list: &[String]) -> Element<'a, Message> {
     let s = ewe::theme::tokens().size;
     let line = |w: &str| {
         row![
-            container(text("•").class(TextClass::Secondary))
+            container(styled(Type::Body, "•").class(TextClass::Secondary))
                 .width(s.space_md)
                 .padding(Padding {
                     left: s.space_xxs,
                     ..Padding::ZERO
                 }),
-            text(w.to_string())
+            styled(Type::Body, w.to_string())
                 .class(TextClass::Secondary)
                 .width(Length::Fill),
         ]

@@ -293,6 +293,28 @@ The app's doing, to settle in phase 2/3:
   today; phase 2 can draw it with the icon service at `3 × control-2xl` tall.
 - Strings are in code, not a Fluent catalogue (phase 2 "words"); Komble had no Georgian.
 
+The ops (phase 2), against the 15 ops scenes:
+
+- **Toasts**: no 2 px timer line (libewe draws it only on a toast with an action; the page drew
+  it on every toast); the busy spinner is neutral (the page's was `accent`); one line with an
+  ellipsis (the page clamped at three: a pacman log tail shows its first line). A busy toast
+  ("…") goes after its time like the page's, but the dismissal is a task (`Op::ToastOut`), so a
+  hover does not hold it.
+- The app page's "Updating… N%" is libewe's loading button (the primary at rest with a spinner);
+  the page's was a disabled primary with a spinner — the same call as phase 1's "Refreshing…".
+- For you's install note (view/foryou.rs, phase 1): libewe's inline alert always has a title in
+  the tone colour, so the note reads as an info-coloured title; the page's was body text in
+  `text-primary`. Its banner's "Install N" looks disabled while an install runs (the page's CSS
+  kept the hero button's look although it was disabled).
+- The text of the conflict dialog's description wraps one word earlier (iced's text is a little
+  wider than WebKit's, as in phase 1).
+- Kept on purpose (sturdier, same words): a second press on an AppImage's Install while its
+  release is resolved does nothing (the page started a second download); a transaction's answer
+  marks the cards at once (eep's changed apps, the package) before the lists are read again;
+  "Relaunch Komble" execs `komble --updates` (Tauri's restart repeated the launch's arguments);
+  a window brought back by a second launch keeps the app's state and opens on Discover or the
+  launch's page (the page was built anew).
+
 ## Gotchas met in phase 1
 
 - **A strut is a child, so it takes a spacing slot.** `row![space().height(32), lead, …].spacing(12)`
@@ -315,6 +337,22 @@ The app's doing, to settle in phase 2/3:
   was, it failed once in ~10 workspace runs while the box was at load 12 (two other agents
   building). Not a regression; a candidate for a looser bound.
 
+- **libewe's runtime keeps `core.window` = the first window's id after it closed.** With
+  `exit_on_close` off, a window made again with `Core::open_window(WindowSpec::new(MAIN))` is not
+  the main one: `core.window_size` and `compact()` stay at the old window's, and the runtime's
+  raise on `activate` targets the dead id. `view::Layout::of` reads `core.windows.first()`, and
+  `ops::reopen` raises the new window itself.
+- **`toaster(content, …)` is `content` while no toast shows and a stack while one does**: the
+  root widget changes type and iced builds the whole widget tree again (scroll offsets, focus)
+  each time a toast comes or goes. The toasts are a layer of their own over a `space`
+  (`view::window`). The app page's `modal_card` changes the root the same way (phase 1).
+- **The demo's lists never move**: reading them again after a stand-in transaction would undo
+  what it marked, so the ops skip the refresh on the demo back end (`refresh_installed`).
+- **`util::working()` is one count for the process**: a test that holds `util::Working` changes it
+  for every test running beside it — only one test holds it.
+- **bash**: `${2:-new Promise(() => {})}` ends at the first `}`; mock-shots.sh's `hang` sets its
+  default on a line of its own.
+
 ## libewe: gaps met (no libewe change was needed for phase 1)
 
 - `modal` takes only libewe's own `Dialog` card; the app page is a custom card (icon, meta,
@@ -333,6 +371,12 @@ The app's doing, to settle in phase 2/3:
   app-side).
 - `list_in` pads 4 px inside the border (CSS: 1 + 4) and has no row gap (CSS: 2 px); For you builds
   its well (`view/foryou.rs` `well`).
+- (ops) Toast: the timer line on every timed toast, a busy toast that still times out (and pauses
+  on hover), the spinner in `accent`, up to three lines. `toaster` the same widget shape with and
+  without toasts.
+- (ops) The runtime: a window of kind `MAIN` opened after the main one closed should become the
+  main window (`core.window`, `window_size`, the raise on `activate`).
+- (ops) `inline_alert` with a description and no title (For you's install note).
 
 ## Phase 2: the split
 
@@ -404,3 +448,18 @@ marked).
   lint; 42 side-by-side pairs (old | new) in both themes, every one looked at: layout, words, sizes
   and tokens match within the "Known differences". Painted in 212 ms vs 1045 ms, 65 MB PSS vs
   339 MB, back to back ("Measured"). **Next**: the phase-2 slices; nothing is pushed or released.
+- 2026-12-06: **phase 2, ops** on `komble/ops` (to merge): `app/src/ops.rs` — every install,
+  update and removal of the 0.28 page through komble-core (repository, first-party, the AUR
+  hand-off, AppImages, eep), the busy state in `Store`, the toasts, `install-progress` /
+  `install-log` / `eep-changed` / `ewe-update`, the conflict and restart dialogs
+  (`view/dialogs.rs`, "Relaunch Komble" execs the new binary), remove's two presses, For you's
+  flows, AppNeeds' fix, the window closing while a transaction finishes and a second launch
+  bringing it back, the six-hourly check and its notification, the start's manifest mirror and
+  autostart clean-up; the API the other pages call is "The ops API" above. A stand-in for the
+  demo back end (`ops::fake`) sends dev-mock.html's events, so `--shot` scenes and tests run the
+  real flow and nothing is installed. 17 flow tests (`tests/ops.rs`; 80 + 26 + 11 more in the
+  workspace), clippy `-D warnings`, fmt, the token lint. 15 ops scenes (`ops-*`, `conflict`,
+  `restart`) beside 0.28 in both themes — 13 new reference scenes in `mock-shots.sh` (the page's
+  stores set as a transaction sets them) — every pair looked at: the words, states and layout
+  match within "Known differences" (ops). Not run: a real transaction, the notification on a
+  live bus, the relaunch (all behind the stand-in by design).

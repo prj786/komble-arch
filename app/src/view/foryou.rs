@@ -269,7 +269,8 @@ fn manifest_groups<'a>(app: &'a Komble) -> Vec<Element<'a, Message>> {
     if !f.install_error.is_empty() {
         out.push(
             inline_alert(Tone::Danger, "Couldn’t install")
-                .description(f.install_error.clone())
+                .icon(super::glyph("alert"))
+                .action(log(f.install_error.clone()))
                 .on_close(Message::ForYou(M::DismissError))
                 .into(),
         );
@@ -501,4 +502,22 @@ fn page<'a>(blocks: Vec<Element<'a, Message>>) -> Element<'a, Message> {
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// `<pre class="log">` in an alert: the reason as pacman or eep said it, in
+/// Geist Mono 11/16, 8 px in from a 1px border (border-box).
+fn log<'a>(words: String) -> Element<'a, Message> {
+    let t = ewe::theme::tokens();
+    let s = &t.size;
+    container(
+        text(words)
+            .font(ewe::font::MONO)
+            .size(s.font_xs)
+            .line_height(ewe::iced::Pixels(s.line_s))
+            .width(Length::Fill),
+    )
+    .padding(s.space_s + t.shape.border_1)
+    .width(Length::Fill)
+    .class(super::style::log(true))
+    .into()
 }
