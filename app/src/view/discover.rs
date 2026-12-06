@@ -351,7 +351,6 @@ fn results<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
             .action(button("Clear the search").on_press(Message::Discover(M::Query(String::new()))))
             .into();
     }
-    let s = ewe::theme::tokens().size;
     let height = card::height();
     let hits = &d.hits;
     virtual_grid(hits.len(), move |i| match d.item(st, hits[i]) {
@@ -362,26 +361,13 @@ fn results<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
     .gap(card::gap())
     .id(GRID)
     .height(Length::Fill)
-    .into_padded(s.space_md)
+    // `.vgrid`'s 16px under the last row is inside its scroll area: the
+    // viewport runs to the pane's edge
+    .into()
 }
 
 /// The grid's widget id (scrolled to the top when the results change).
 pub const GRID: &str = "discover-grid";
-
-trait Padded<'a> {
-    fn into_padded(self, bottom: f32) -> Element<'a, Message>;
-}
-impl<'a> Padded<'a> for ewe::widget::virtual_list::VirtualList<'a, Message> {
-    fn into_padded(self, bottom: f32) -> Element<'a, Message> {
-        container(self)
-            .padding(Padding {
-                bottom,
-                ..Padding::ZERO
-            })
-            .height(Length::Fill)
-            .into()
-    }
-}
 
 pub fn view<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
     let t = ewe::theme::tokens();

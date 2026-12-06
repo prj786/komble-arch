@@ -17,9 +17,8 @@ use crate::model::Page;
 use crate::model::format::plural;
 use crate::model::foryou::{hero_desc, pick_rows};
 
-/// A Group's header (`.ewe-section` with the overline title): the title 8px
-/// in, an optional small action at the bottom right, at least `control-sm`
-/// tall.
+/// A Group's header (`.ewe-section` with the overline title): an optional
+/// small action at the bottom right, at least `control-sm` tall.
 fn group_head<'a>(title: String, action: Option<Element<'a, Message>>) -> Element<'a, Message> {
     let s = ewe::theme::tokens().size;
     let mut line =
@@ -29,10 +28,11 @@ fn group_head<'a>(title: String, action: Option<Element<'a, Message>>) -> Elemen
     if let Some(a) = action {
         line = line.push(a);
     }
-    // iced has no min-height: a strut beside the line (no spacing slot of its own)
-    let line = row![space().height(s.control_sm), line].align_y(Alignment::End);
-    container(line)
-        .padding(Padding::from([0.0, s.space_s]))
+    // iced has no min-height: a strut beside the line (no spacing slot of its
+    // own). Flush with the well's edge: Group.svelte's `.ewe-section` has no
+    // inset (libewe's overline section header has 8px).
+    row![space().height(s.control_sm), line]
+        .align_y(Alignment::End)
         .width(Length::Fill)
         .into()
 }

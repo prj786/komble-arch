@@ -238,9 +238,10 @@ fn actions<'a>(app: &Komble, d: &Detail, item: &Item, live: &Item) -> Vec<Elemen
     if item.is_pkg() && !home.is_empty() {
         a.push(link("Homepage", home.to_string()));
     }
-    let github = d.github.clone().or_else(|| item.github.clone());
+    // the catalog item's own GitHub page: the one an AM recipe names is kept
+    // for the install (d.github) but the page never showed it
     if !item.is_pkg()
-        && let Some(gh) = github
+        && let Some(gh) = item.github.clone()
     {
         a.push(link("GitHub", gh));
     }
@@ -294,16 +295,20 @@ pub fn view<'a>(app: &'a Komble, d: &'a Detail, layout: &Layout) -> Element<'a, 
         .spacing(s.space_s + s.space_xs)
         .width(Length::Fill);
     for n in &d.needs {
+        // `.need { margin: space-s 0 }`
         body = body.push(
-            inline_alert(Tone::Warning, n.title.clone())
-                .description(n.detail.clone())
-                .action(
-                    button(n.action.clone())
-                        .icon("download")
-                        .variant(Variant::Primary)
-                        .size(ControlSize::Sm)
-                        .on_press(Message::Ops(Op::FixNeed(n.id.clone()))),
-                ),
+            container(
+                inline_alert(Tone::Warning, n.title.clone())
+                    .description(n.detail.clone())
+                    .action(
+                        button(n.action.clone())
+                            .icon("download")
+                            .variant(Variant::Primary)
+                            .size(ControlSize::Sm)
+                            .on_press(Message::Ops(Op::FixNeed(n.id.clone()))),
+                    ),
+            )
+            .padding(Padding::from([s.space_s, 0.0])),
         );
     }
     let desc = match item.kind {

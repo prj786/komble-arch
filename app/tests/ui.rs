@@ -98,7 +98,13 @@ fn an_appimage_page_waits_for_its_release_then_shows_it() {
     );
     let mut ui = test::app(&a, &core);
     assert!(ui.has_text("0.203.4"));
-    assert!(ui.has_text("GitHub"), "the AM recipe's GitHub page");
+    // the GitHub page an AM recipe names is kept for the install, never
+    // shown: the Tauri page did not show it either (detail-needs reference)
+    assert!(!ui.has_text("GitHub"));
+    assert_eq!(
+        a.detail.as_ref().unwrap().github.as_deref(),
+        Some("https://github.com/zed-industries/zed")
+    );
 }
 
 #[test]

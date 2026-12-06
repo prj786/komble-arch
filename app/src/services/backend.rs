@@ -451,7 +451,7 @@ impl Backend {
                     needs: vec![Need {
                         id: "stremio-server".into(),
                         title: "Needs Stremio’s streaming server to play".into(),
-                        detail: "Stremio Enhanced looks for it as a Flatpak".into(),
+                        detail: "Stremio Enhanced looks for it as a Flatpak, which ewe doesn’t use. Komble can put Stremio’s own server (about 7 MB from strem.io) where the app finds it. Restart Stremio Enhanced afterwards.".into(),
                         action: "Get the streaming server".into(),
                     }],
                 })
