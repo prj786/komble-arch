@@ -45,7 +45,7 @@ def main():
         side.save(os.path.join(out_dir, name))
         if ref.size == new.size:
             diff = ImageChops.difference(ref, new).convert("L").point(lambda v: 255 if v > 24 else 0)
-            share = sum(1 for v in diff.getdata() if v) / (ref.width * ref.height)
+            share = sum(1 for v in diff.get_flattened_data() if v) / (ref.width * ref.height)
             print(f"{key}: {share * 100:.1f}% of pixels differ")
         else:
             print(f"{key}: sizes {ref.size} vs {new.size}")
