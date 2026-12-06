@@ -36,3 +36,5 @@ base64 = "0.22"
 [dev-dependencies]
 libewe = { git = "https://github.com/prj786/libewe", rev = "60830c325c3b17438c210daee5a537fb5f70fb68", features = ["test-utils"] }
 tempfile = "3"
+# tests/flows.rs drives the tasks `update` returns (iced's own task streams)
+iced_runtime = "0.14"

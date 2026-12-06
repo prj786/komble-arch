@@ -2372,6 +2372,7 @@ name = "komble-next"
 version = "0.28.0-beta"
 dependencies = [
  "base64 0.22.1",
+ "iced_runtime",
  "image",
  "json5",
  "komble-core",
