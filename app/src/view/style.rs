@@ -60,3 +60,66 @@ pub fn app_tile(side: f32, hovered: bool) -> Container<'static> {
         }
     })
 }
+
+// ── aur + wizard + drops ────────────────────────────────────────────────────
+
+/// `.ewe-alert .log`: a log inside an alert sits on `surface-base` with
+/// `text-primary`, a 1px `border-subtle`, `primary` radius.
+pub fn log_on_alert() -> Container<'static> {
+    Container::custom(|t: &Theme| {
+        let tk = t.tokens();
+        let c = &tk.color;
+        ewe::iced::widget::container::Style {
+            background: Some(bg(c.surface_base)),
+            border: outline(c.border_subtle, tk.shape.border_1, tk.shape.primary),
+            text_color: Some(color(c.text_primary)),
+            ..Default::default()
+        }
+    })
+}
+
+/// `.ewe-wizard.is-floating`: the Install wizard's frame (`surface-base`,
+/// 1px `border-subtle`, `rounded`) lifted over the scrim with `shadow-float`.
+pub fn wizard_floating() -> Container<'static> {
+    Container::custom(|t: &Theme| {
+        let tk = t.tokens();
+        let c = &tk.color;
+        let f = tk.shadow.float;
+        ewe::iced::widget::container::Style {
+            background: Some(bg(c.surface_base)),
+            border: outline(c.border_subtle, tk.shape.border_1, tk.shape.rounded),
+            text_color: Some(color(c.text_primary)),
+            shadow: ewe::theme::shadow(f),
+            ..Default::default()
+        }
+    })
+}
+
+/// `.ewe-drop.is-dragover`: the File drop zone while files are dragged over
+/// it — `accent-subtle` with a solid 1px `focus-ring`, `rounded`.
+pub fn drop_zone_over() -> Container<'static> {
+    Container::custom(|t: &Theme| {
+        let tk = t.tokens();
+        let c = &tk.color;
+        ewe::iced::widget::container::Style {
+            background: Some(bg(c.accent_subtle)),
+            border: outline(c.focus_ring, tk.shape.border_1, tk.shape.rounded),
+            text_color: Some(color(c.text_secondary)),
+            ..Default::default()
+        }
+    })
+}
+
+/// `.ewe-file`: a file in a form — `surface-raised`, 1px `border-subtle`,
+/// `primary` radius.
+pub fn file_box() -> Container<'static> {
+    Container::custom(|t: &Theme| {
+        let tk = t.tokens();
+        let c = &tk.color;
+        ewe::iced::widget::container::Style {
+            background: Some(bg(c.surface_raised)),
+            border: outline(c.border_subtle, tk.shape.border_1, tk.shape.primary),
+            ..Default::default()
+        }
+    })
+}

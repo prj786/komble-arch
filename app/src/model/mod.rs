@@ -2,6 +2,7 @@
 //! stores held, each page's own state, formatting, the curated list, search,
 //! the demo answers.
 
+pub mod aur;
 pub mod curated;
 pub mod demo;
 pub mod discover;
@@ -11,6 +12,7 @@ pub mod item;
 pub mod names;
 pub mod search;
 pub mod store;
+pub mod wizard;
 
 pub use item::{Item, Kind};
 pub use store::Store;

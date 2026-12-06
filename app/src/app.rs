@@ -22,15 +22,19 @@ use komble_core::catalog::ReleaseInfo;
 use komble_core::{Ctx, store as kstore};
 use serde_json::Value;
 
+use crate::model::aur::Aur;
 use crate::model::demo::Demo;
 use crate::model::discover::{Discover, Next, Source};
 use crate::model::foryou::ForYou;
+use crate::model::wizard::Wizard;
 use crate::model::{Item, Page, Store};
 use crate::services::backend::{Backend, Need, Reply};
 use crate::services::events::{self, Event};
 use crate::services::icons::{self, Icons};
 use crate::services::launch::{Launch, Route};
 use crate::services::trace;
+use crate::view::aur::{self as aur_page, AurMsg};
+use crate::view::wizard::{self as wizard_view, WizardMsg};
 
 /// The version the rail's foot shows.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -140,6 +144,12 @@ pub enum Message {
     Focused,
     Escape,
     Shortcut(Page),
+    /// The AUR page (view/aur.rs).
+    Aur(AurMsg),
+    /// The AppImage install wizard (view/wizard.rs).
+    Wizard(WizardMsg),
+    /// A drag over the window: enter, leave, drop (services/drop.rs).
+    Drop(ewe::transfer::DropEvent),
 }
 
 pub struct Komble {
@@ -149,6 +159,12 @@ pub struct Komble {
     pub discover: Discover,
     pub foryou: ForYou,
     pub detail: Option<Detail>,
+    /// The AUR page: search, the PKGBUILD review, the build, the queue.
+    pub aur: Aur,
+    /// The AppImage install wizard, while a file is handed over.
+    pub wizard: Option<Wizard>,
+    /// Files are dragged over the window: the drop zone shows.
+    pub drag_hover: bool,
     pub icons: Icons,
     pub toasts: Toasts<Message>,
     /// The launch (its route is applied; the shot flags stay).
@@ -202,6 +218,9 @@ impl Komble {
             discover: Discover::default(),
             foryou: ForYou::default(),
             detail: None,
+            aur: Aur::default(),
+            wizard: None,
+            drag_hover: false,
             icons: Icons::new(cache),
             toasts: Toasts::new(),
             launch,
@@ -520,9 +539,23 @@ impl Komble {
     /// its page, everything else says it is not in this build.
     fn op(&mut self, op: Op) -> Task<Message> {
         match op {
-            Op::Review(_) => {
-                self.detail = None;
-                self.go(Page::Aur)
+            Op::Review(name) => {
+                let queue = self.aur_queue_for(&name);
+                aur_page::review(self, name, queue)
+            }
+            Op::InstallPick(pkg, source) if source == "aur" => {
+                let queue = self.aur_queue_for(&pkg);
+                aur_page::review(self, pkg, queue)
+            }
+            Op::InstallManifest(name)
+                if self
+                    .foryou
+                    .missing()
+                    .iter()
+                    .any(|a| a.aur && a.name == name) =>
+            {
+                let queue = self.aur_queue_for(&name);
+                aur_page::review(self, name, queue)
             }
             Op::Remove(_) if self.detail.as_ref().is_some_and(|d| !d.confirming) => {
                 // two steps: the first press arms it for 4 s
@@ -545,6 +578,37 @@ impl Komble {
         }
     }
 
+    /// The rest of a restore's AUR list when a review opens from For you
+    /// (`aurQueue`): the other AUR picks for a pick, the file's other missing
+    /// AUR apps otherwise. Elsewhere (Discover, the app's page) the queue
+    /// stays as it is (`None`).
+    fn aur_queue_for(&self, first: &str) -> Option<Vec<String>> {
+        if self.page != Page::ForYou || self.detail.is_some() {
+            return None;
+        }
+        let pick = self
+            .store
+            .picks
+            .iter()
+            .any(|p| p.pkg == first && p.source == "aur");
+        let rest: Vec<String> = if pick {
+            self.store
+                .picks
+                .iter()
+                .filter(|p| p.source == "aur" && p.pkg != first)
+                .map(|p| p.pkg.clone())
+                .collect()
+        } else {
+            self.foryou
+                .missing()
+                .iter()
+                .filter(|a| a.aur && a.name != first)
+                .map(|a| a.name.clone())
+                .collect()
+        };
+        Some(rest)
+    }
+
     /// `--shot=<scene>`: the scene's state, once the demo's answers are in
     /// (what `scripts/mock-shots.sh` clicks in the old page).
     fn shot(&mut self) -> Task<Message> {
@@ -554,6 +618,9 @@ impl Komble {
         let base = scene
             .trim_start_matches("narrow-700-")
             .trim_start_matches("narrow-560-");
+        if let Some(t) = crate::aur_shots::scene(self, base) {
+            return t;
+        }
         // the filters the old harness typed or clicked (the eep source only
         // exists once eep answered, so all of it waits for the data)
         let (query, source) = match base {
@@ -709,8 +776,11 @@ impl App for Komble {
                 .map(Message::Settings),
             );
         }
-        // phase 2: an .AppImage opens the install wizard, a package file the
-        // local install view (launch.open)
+        // `komble <file>`: an .AppImage opens the install wizard, a package
+        // file the AUR page's installer
+        if let Some(path) = launch.open.as_deref() {
+            tasks.push(wizard_view::open(&mut app, path));
+        }
         (app, Task::batch(tasks))
     }
 
@@ -736,6 +806,8 @@ impl App for Komble {
             }
             Message::Reply(r) => self.reply(*r),
             Message::Event(e) => {
+                aur_page::event(self, &e);
+                wizard_view::event(self, &e);
                 // phase 2 (ops): install-progress, eep-changed, ewe-update
                 if e.name == "eep-changed" {
                     return self.backend.eep(false).map(|r| Message::Reply(Box::new(r)));
@@ -762,8 +834,12 @@ impl App for Komble {
                 Task::none()
             }
             Message::Activated(l) => {
-                // a second launch: its route, its file (phase 2), the window raised
-                self.route(&l.route)
+                // a second launch: its route, its file, the window raised
+                let file = match l.open.as_deref() {
+                    Some(path) => wizard_view::open(self, path),
+                    None => Task::none(),
+                };
+                Task::batch([self.route(&l.route), file])
             }
             Message::Settings(t) => {
                 self.github_token = t;
@@ -796,9 +872,14 @@ impl App for Komble {
             }
             Message::Focused => Task::none(),
             Message::Escape => {
-                self.detail = None;
+                if !wizard_view::escape(self) {
+                    self.detail = None;
+                }
                 Task::none()
             }
+            Message::Aur(m) => aur_page::update(self, m),
+            Message::Wizard(m) => wizard_view::update(self, m),
+            Message::Drop(e) => wizard_view::dropped(self, e),
         }
     }
 
@@ -832,6 +913,7 @@ impl App for Komble {
             events::subscription().map(Message::Event),
             icons::subscription().map(Message::IconsWanted),
             self.toasts.subscription().map(Message::Toast),
+            crate::services::drop::subscription().map(Message::Drop),
             window::events().filter_map(|(_, e)| match e {
                 window::Event::Rescaled(f) => Some(Message::Rescaled(f)),
                 window::Event::Focused => Some(Message::Focused),

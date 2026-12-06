@@ -4,6 +4,7 @@
 //! cards on the pane's `surface-overlay`), a class in [`style`] built from
 //! tokens.
 
+pub mod aur;
 pub mod card;
 pub mod detail;
 pub mod discover;
@@ -12,6 +13,7 @@ pub mod icon;
 pub mod placeholder;
 pub mod rail;
 pub mod style;
+pub mod wizard;
 
 use ewe::iced::widget::{container, mouse_area, opaque, stack};
 use ewe::prelude::*;
@@ -100,6 +102,7 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
     let page: Element<'a, Message> = match app.page {
         Page::Discover => discover::view(app, &layout),
         Page::ForYou => foryou::view(app, &layout),
+        Page::Aur => aur::view(app, &layout),
         other => placeholder::view(other),
     };
     let shell = ewe::widget::app_shell(rail::view(app, &layout), page);
@@ -110,11 +113,17 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
             .height(h.map_or(Length::Fill, Length::Fixed))
             .into(),
     };
-    let shell = toaster(shell, &app.toasts, Message::Toast);
-    match &app.detail {
+    let shell = match &app.detail {
         Some(d) => modal_card(shell, detail::view(app, d, &layout), Message::CloseDetail),
         None => shell,
-    }
+    };
+    // the install wizard and the drop zone while files hover; the toasts
+    // over everything (App.svelte: `.toasts` is the top layer)
+    toaster(
+        wizard::layers(app, &layout, shell),
+        &app.toasts,
+        Message::Toast,
+    )
 }
 
 /// `card` centred over a scrim that covers `base`: the app page is a large
