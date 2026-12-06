@@ -20,7 +20,12 @@ if [ ${#scenes[@]} -eq 0 ]; then
     detail detail-repo detail-needs
     foryou foryou-picks foryou-picks-nomanifest foryou-empty
     narrow-700-discover narrow-560-discover narrow-700-foryou narrow-560-foryou
-    narrow-700-detail narrow-560-detail)
+    narrow-700-detail narrow-560-detail
+    plugins plugins-end plugins-none plugins-on plugins-off plugins-oldewe plugins-add plugins-new
+    plugins-sheet-dock plugins-sheet-dock-armed plugins-sheet-sysmon plugins-sheet-clock
+    plugins-sheet-weather plugins-sheet-notes plugins-sheet-vpn plugins-sheet-clipboard
+    plugins-sheet-passwords plugins-sheet-media narrow-700-plugins narrow-560-plugins
+    settings settings-end settings-eepnotready settings-advanced)
 fi
 mkdir -p "$dir/new" "$dir/home" "$dir/icon-cache"
 for scene in "${scenes[@]}"; do

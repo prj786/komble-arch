@@ -42,13 +42,13 @@ fn setting_row<'a>(
     );
     if let Some(sub) = sub.filter(|s| !s.is_empty()) {
         texts = texts.push(
-            styled(Type::Caption, sub)
+            ewe::widget::ellipsis(sub)
+                .style(Type::Caption)
                 .class(if dim {
                     TextClass::Disabled
                 } else {
                     TextClass::Muted
-                })
-                .width(Length::Fill),
+                }),
         );
     }
     let mut inner = row![texts]

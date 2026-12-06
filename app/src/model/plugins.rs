@@ -829,22 +829,58 @@ pub enum Call {
 /// calls komble-core as 0.28 did (`plugin_install` holds the Working guard
 /// across the pacman run itself).
 mod ops_shim {
-    use ewe::iced::Task;
     use serde_json::Value;
 
-    pub fn install_plugin(id: String) -> Task<Result<Value, String>> {
-        Task::future(komble_core::plugins::plugin_install(id))
+    pub async fn install_plugin(id: String) -> Result<Value, String> {
+        komble_core::plugins::plugin_install(id).await
     }
 }
 
-/// Run `call` on `backend`: the tool's output (its last line is a toast's
-/// words), or its own error line.
+/// Run `call` through komble-core (`ewe-plugin`): the tool's output (its last
+/// line is a toast's words), or its own error line. Never on the UI thread:
+/// [`call()`] runs it as a `Task`; a test runs it against a stub `ewe-plugin`.
+pub async fn execute(call: Call) -> Result<String, String> {
+    use komble_core::plugins as p;
+    let text = |r: Result<Value, String>| r.map(|v| v.to_string());
+    match call {
+        Call::List => text(p::plugin_list().await),
+        Call::Install(id) => text(ops_shim::install_plugin(id).await),
+        Call::Add(url, enable) => p::plugin_add(url, enable).await,
+        Call::SetEnabled(id, on) => p::plugin_set_enabled(id, on).await,
+        Call::Update(id) => p::plugin_update(Some(id)).await,
+        Call::Remove(id) => p::plugin_remove(id).await,
+        Call::Restore => p::plugin_restore().await,
+        Call::Create {
+            id,
+            name,
+            kinds,
+            dir,
+        } => p::plugin_create(id, name, kinds, dir).await,
+        Call::Set { id, key, value } => p::plugin_set(id, key, value).await,
+        Call::Place(id, pl) => {
+            p::plugin_place(
+                id,
+                None,
+                pl.visible,
+                pl.pinned,
+                pl.pin_level,
+                pl.locked,
+                pl.reset.then_some(true),
+            )
+            .await
+        }
+        Call::Bar(id, on) => p::plugin_bar(id, on).await,
+        Call::Arrange => p::plugin_arrange().await.map(|()| String::new()),
+    }
+}
+
+/// `call` on `backend`, as a `Task`; the demo back end answers from its copy
+/// of the dev mock's plugins.
 pub fn call(
     backend: &Backend,
     demo: Option<&mut Value>,
     call: Call,
 ) -> Task<Result<String, String>> {
-    use komble_core::plugins as p;
     if let (Backend::Demo(_), Some(state)) = (backend, demo) {
         if call == Call::List {
             // the scenes' states: a list that never comes, or no ewe-plugin
@@ -860,34 +896,7 @@ pub fn call(
         }
         return Task::done(super::plugins_demo::answer(state, &call));
     }
-    let text = |r: Result<Value, String>| r.map(|v| v.to_string());
-    match call {
-        Call::List => Task::future(p::plugin_list()).map(text),
-        Call::Install(id) => ops_shim::install_plugin(id).map(text),
-        Call::Add(url, enable) => Task::future(p::plugin_add(url, enable)),
-        Call::SetEnabled(id, on) => Task::future(p::plugin_set_enabled(id, on)),
-        Call::Update(id) => Task::future(p::plugin_update(Some(id))),
-        Call::Remove(id) => Task::future(p::plugin_remove(id)),
-        Call::Restore => Task::future(p::plugin_restore()),
-        Call::Create {
-            id,
-            name,
-            kinds,
-            dir,
-        } => Task::future(p::plugin_create(id, name, kinds, dir)),
-        Call::Set { id, key, value } => Task::future(p::plugin_set(id, key, value)),
-        Call::Place(id, pl) => Task::future(p::plugin_place(
-            id,
-            None,
-            pl.visible,
-            pl.pinned,
-            pl.pin_level,
-            pl.locked,
-            pl.reset.then_some(true),
-        )),
-        Call::Bar(id, on) => Task::future(p::plugin_bar(id, on)),
-        Call::Arrange => Task::future(p::plugin_arrange()).map(|r| r.map(|()| String::new())),
-    }
+    Task::future(execute(call))
 }
 
 // ── the page ────────────────────────────────────────────────────────────────
@@ -1022,6 +1031,10 @@ pub struct Plugins {
     /// What was asked of `ewe-plugin`, newest last (the last 64): tests and
     /// the shot log read it.
     pub calls: Vec<Call>,
+    /// The last toast this slice put up, as worded (`**bold**` and all):
+    /// tests read it (a toast's bold parts are spans the simulator cannot
+    /// find as one text).
+    pub said: String,
 }
 
 impl Plugins {
@@ -1078,6 +1091,17 @@ impl Plugins {
         }
     }
 
+    /// The newest change of an option whose pause is running (its
+    /// `Settled` carries this).
+    pub fn settling(&self, id: &str, key: &str) -> Option<u64> {
+        self.settle.get(&(id.to_string(), key.to_string())).copied()
+    }
+
+    /// Options waiting for the write in flight.
+    pub fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
     /// The New plugin form is complete.
     pub fn can_create(&self) -> bool {
         self.busy != "create" && !self.new_id.trim().is_empty() && !self.new_dir.is_empty()
@@ -1108,6 +1132,7 @@ pub enum Say {
 /// toast that ends in "…" is ongoing (a spinner).
 pub fn say(app: &mut Komble, tone: Say, message: impl Into<String>, ms: Option<u64>) {
     let message: String = message.into();
+    app.plugins.said = message.clone();
     let ongoing = tone == Say::Info && message.trim_end().ends_with('…');
     let ms = ms.unwrap_or(if tone == Say::Error { 8000 } else { 5000 });
     let mut t = ewe::widget::toast(message);
@@ -1692,6 +1717,77 @@ fn take_options(app: &mut Komble) {
     }
 }
 
+// ── scenes ──────────────────────────────────────────────────────────────────
+
+/// Scroll a page to its end, once the frame with its content is laid out.
+pub fn to_end(id: &'static str) -> Task<Message> {
+    Task::future(async {
+        tokio::time::sleep(Duration::from_millis(300)).await; // ewe-lint: allow
+    })
+    .then(move |()| ewe::iced::widget::operation::snap_to_end(id))
+}
+
+/// `--shot=plugins…`: the page as `scripts/mock-shots.sh` clicks it (the dev
+/// mock's `pane=Plugins` with `options=`, `sheet=`, `noplugins`), and the
+/// states that set has no reference for: `-sheet-<id's last part>` (any
+/// plugin's sheet; `-armed`: Remove pressed once), `-on`, `-off`, `-oldewe`,
+/// `-safemode`, `-error`, `-loading`.
+pub fn scene(app: &mut Komble, base: &str) -> Option<Task<Message>> {
+    let rest = base.strip_prefix("plugins")?;
+    let mut demo = super::plugins_demo::state(Some(base));
+    match rest {
+        "-loading" => demo["__wait"] = Value::Bool(true),
+        "-error" => {
+            demo["__error"] = Value::String(
+                "ewe-plugin is not installed — the desktop needs ewe 0.14 or newer".into(),
+            )
+        }
+        "-safemode" => {
+            demo["safeMode"] = Value::Bool(true);
+            demo["suspects"] = serde_json::json!(["acme.clock", "ewe.sysmon"]);
+        }
+        _ => {}
+    }
+    app.plugins.demo = Some(demo);
+    let listed = match rest {
+        "-loading" => {
+            app.plugins.loaded = false;
+            return Some(Task::none());
+        }
+        _ => {
+            let r = call(&app.backend, app.plugins.demo.as_mut(), Call::List);
+            r.map(|r| {
+                plugins_msg(Msg::Listed(r.and_then(|s| {
+                    serde_json::from_str(&s).map_err(|_| "ewe-plugin: unreadable reply".to_string())
+                })))
+            })
+        }
+    };
+    let then: Task<Message> = match rest {
+        "-end" | "-none" => to_end(crate::view::plugins::SCROLL),
+        "-add" => Task::done(plugins_msg(Msg::OpenAdd)),
+        "-new" => Task::done(plugins_msg(Msg::OpenNew)),
+        "-on" => Task::done(plugins_msg(Msg::Show(Filter::On))),
+        "-off" => Task::done(plugins_msg(Msg::Show(Filter::Off))),
+        r if r.starts_with("-sheet-") => {
+            let which = r.trim_start_matches("-sheet-");
+            let (which, armed) = match which.strip_suffix("-armed") {
+                Some(w) => (w, true),
+                None => (which, false),
+            };
+            let id = super::plugins_demo::id_of(which);
+            let open = Task::done(plugins_msg(Msg::Open(id.clone())));
+            if armed {
+                open.chain(Task::done(plugins_msg(Msg::Remove(id))))
+            } else {
+                open
+            }
+        }
+        _ => Task::none(),
+    };
+    Some(Task::batch([listed, then]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1801,75 +1897,4 @@ mod tests {
         assert_eq!(theme_icon("icApps"), "grid-3-x-3");
         assert_eq!(theme_icon("nonsense"), "puzzle");
     }
-}
-
-// ── scenes ──────────────────────────────────────────────────────────────────
-
-/// Scroll a page to its end, once the frame with its content is laid out.
-pub fn to_end(id: &'static str) -> Task<Message> {
-    Task::future(async {
-        tokio::time::sleep(Duration::from_millis(300)).await; // ewe-lint: allow
-    })
-    .then(move |()| ewe::iced::widget::operation::snap_to_end(id))
-}
-
-/// `--shot=plugins…`: the page as `scripts/mock-shots.sh` clicks it (the dev
-/// mock's `pane=Plugins` with `options=`, `sheet=`, `noplugins`), and the
-/// states that set has no reference for: `-sheet-<id's last part>` (any
-/// plugin's sheet; `-armed`: Remove pressed once), `-on`, `-off`, `-oldewe`,
-/// `-safemode`, `-error`, `-loading`.
-pub fn scene(app: &mut Komble, base: &str) -> Option<Task<Message>> {
-    let rest = base.strip_prefix("plugins")?;
-    let mut demo = super::plugins_demo::state(Some(base));
-    match rest {
-        "-loading" => demo["__wait"] = Value::Bool(true),
-        "-error" => {
-            demo["__error"] = Value::String(
-                "ewe-plugin is not installed — the desktop needs ewe 0.14 or newer".into(),
-            )
-        }
-        "-safemode" => {
-            demo["safeMode"] = Value::Bool(true);
-            demo["suspects"] = serde_json::json!(["acme.clock", "ewe.sysmon"]);
-        }
-        _ => {}
-    }
-    app.plugins.demo = Some(demo);
-    let listed = match rest {
-        "-loading" => {
-            app.plugins.loaded = false;
-            return Some(Task::none());
-        }
-        _ => {
-            let r = call(&app.backend, app.plugins.demo.as_mut(), Call::List);
-            r.map(|r| {
-                plugins_msg(Msg::Listed(r.and_then(|s| {
-                    serde_json::from_str(&s).map_err(|_| "ewe-plugin: unreadable reply".to_string())
-                })))
-            })
-        }
-    };
-    let then: Task<Message> = match rest {
-        "-end" | "-none" => to_end(crate::view::plugins::SCROLL),
-        "-add" => Task::done(plugins_msg(Msg::OpenAdd)),
-        "-new" => Task::done(plugins_msg(Msg::OpenNew)),
-        "-on" => Task::done(plugins_msg(Msg::Show(Filter::On))),
-        "-off" => Task::done(plugins_msg(Msg::Show(Filter::Off))),
-        r if r.starts_with("-sheet-") => {
-            let which = r.trim_start_matches("-sheet-");
-            let (which, armed) = match which.strip_suffix("-armed") {
-                Some(w) => (w, true),
-                None => (which, false),
-            };
-            let id = super::plugins_demo::id_of(which);
-            let open = Task::done(plugins_msg(Msg::Open(id.clone())));
-            if armed {
-                open.chain(Task::done(plugins_msg(Msg::Remove(id))))
-            } else {
-                open
-            }
-        }
-        _ => Task::none(),
-    };
-    Some(Task::batch([listed, then]))
 }

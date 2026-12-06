@@ -259,7 +259,7 @@ pub fn plugin_row<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
         let id = e.id.clone();
         Some(
             switch(e.enabled)
-                .on_toggle_maybe((!broken).then(|| move |v| m(Msg::SetEnabled(id.clone(), v))))
+                .on_toggle_maybe((!broken).then_some(move |v| m(Msg::SetEnabled(id.clone(), v))))
                 .into(),
         )
     } else if e.can_install() {
@@ -297,11 +297,45 @@ pub fn plugin_row<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
         .width(Length::Fill)
         .class(BtnClass::Row { selected })
         .on_press(open.clone());
-    focusable(btn)
+    let row: Element<'a, Message> = focusable(btn)
         .on_activate(open)
         .ring(Ring::Inside)
         .radius(t.shape.secondary)
-        .into()
+        .into();
+    if e.lit() || selected {
+        return row;
+    }
+    // an off tile wears `surface-hover`, the hovered row's own fill: one step
+    // further keeps it visible (`.ewe-row--interactive:hover … --tile`). The
+    // same tile, a step darker, over the row while the pointer is on it; it
+    // takes no input, so the row and its trail work as ever.
+    let pressed = container(ewe::icon::icon(e.icon).class(if broken {
+        TextClass::Disabled
+    } else {
+        TextClass::Inherit
+    }))
+    .center(s.control_lg)
+    .class(Container::custom(|th: &ewe::Theme| {
+        let tk = th.tokens();
+        let c = &tk.color;
+        ewe::iced::widget::container::Style {
+            background: Some(ewe::theme::bg(c.surface_pressed)),
+            text_color: Some(ewe::theme::color(c.text_primary)),
+            border: ewe::iced::Border {
+                radius: tk.shape.primary.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }));
+    let over = container(pressed)
+        .padding(Padding {
+            left: s.space_s,
+            ..Padding::ZERO
+        })
+        .height(Length::Fill)
+        .center_y(Length::Fill);
+    ewe::iced::widget::hover(row, over)
 }
 
 fn rows<'a>(app: &'a Komble, list: &[&'a Entry]) -> Element<'a, Message> {

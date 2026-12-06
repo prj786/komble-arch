@@ -165,8 +165,7 @@ pub fn start(app: &Komble) -> Task<Message> {
     let read = match &app.backend {
         Backend::Real(ctx) => {
             let ctx = ctx.clone();
-            ewe::desktop::blocking(move || Prefs::from_map(&kstore::read_all(&ctx, FILE)))
-                .map(|p| settings_msg(Msg::Read(p)))
+            ewe::desktop::blocking(move || read(&ctx)).map(|p| settings_msg(Msg::Read(p)))
         }
         // the mock's store had nothing: the defaults
         Backend::Demo(_) => Task::done(settings_msg(Msg::Read(Prefs::default()))),
@@ -243,17 +242,26 @@ pub fn shown(app: &mut Komble) -> Task<Message> {
     read_eep(app)
 }
 
-/// Write `prefs` whole (`saveSettings`).
+/// What settings.json holds, over the defaults (`initSettings`).
+pub fn read(ctx: &komble_core::Ctx) -> Prefs {
+    Prefs::from_map(&kstore::read_all(ctx, FILE))
+}
+
+/// Write every key of `prefs` (`saveSettings`): tauri-plugin-store's file,
+/// one key each, so the Tauri build reads the same settings.
+pub fn write(ctx: &komble_core::Ctx, prefs: &Prefs) -> Result<(), String> {
+    for (k, v) in prefs.pairs() {
+        kstore::set(ctx, FILE, k, v)?;
+    }
+    Ok(())
+}
+
+/// Write `prefs` whole, off the UI thread.
 fn store(app: &Komble, prefs: Prefs) -> Task<Result<Prefs, String>> {
     match &app.backend {
         Backend::Real(ctx) => {
             let ctx = ctx.clone();
-            ewe::desktop::blocking(move || {
-                for (k, v) in prefs.pairs() {
-                    kstore::set(&ctx, FILE, k, v)?;
-                }
-                Ok(prefs)
-            })
+            ewe::desktop::blocking(move || write(&ctx, &prefs).map(|()| prefs))
         }
         Backend::Demo(_) => Task::done(Ok(prefs)),
     }
@@ -423,6 +431,22 @@ fn demo_manifest() -> Value {
     })
 }
 
+/// `--shot=settings…`: the page (eep read as on mount), `-eepnotready`,
+/// `-advanced` (Show advanced options on, scrolled down as the reference
+/// is), `-end` (scrolled to the bottom).
+pub fn scene(app: &mut Komble, base: &str) -> Option<Task<Message>> {
+    let rest = base.strip_prefix("settings")?;
+    if rest.contains("advanced") {
+        app.prefs.draft.advanced_mode = true;
+        app.prefs.saved.advanced_mode = true;
+    }
+    let mut t = vec![shown(app)];
+    if rest.ends_with("-end") || rest.contains("advanced") {
+        t.push(crate::model::plugins::to_end(crate::view::settings::SCROLL));
+    }
+    Some(Task::batch(t))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,19 +496,4 @@ mod tests {
             "Tray support (GNOME extension)"
         );
     }
-}
-
-/// `--shot=settings…`: the page (eep read as on mount), `-eepnotready`,
-/// `-advanced` (Show advanced options on), `-end` (scrolled to the bottom).
-pub fn scene(app: &mut Komble, base: &str) -> Option<Task<Message>> {
-    let rest = base.strip_prefix("settings")?;
-    if rest.contains("advanced") {
-        app.prefs.draft.advanced_mode = true;
-        app.prefs.saved.advanced_mode = true;
-    }
-    let mut t = vec![shown(app)];
-    if rest.ends_with("-end") {
-        t.push(crate::model::plugins::to_end(crate::view::settings::SCROLL));
-    }
-    Some(Task::batch(t))
 }

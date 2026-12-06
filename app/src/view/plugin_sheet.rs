@@ -314,7 +314,6 @@ fn setting_control<'a>(
             let (id2, key2) = (e.id.clone(), st.key.clone());
             let int = st.kind == Kind::Int;
             text_field("", current)
-                .size(ControlSize::Sm)
                 .mono(int)
                 .width(if int {
                     3.0 * s.control_md
@@ -427,7 +426,7 @@ pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
                 let id = e.id.clone();
                 switch(e.enabled)
                     .on_toggle_maybe(
-                        (e.valid && free).then(|| move |v| m(Msg::SetEnabled(id.clone(), v))),
+                        (e.valid && free).then_some(move |v| m(Msg::SetEnabled(id.clone(), v))),
                     )
                     .into()
             };
@@ -456,6 +455,7 @@ pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
         };
         body.push(
             inline_alert(Tone::Danger, "This plugin doesn’t load")
+                .icon("alert-circle")
                 .description(problems)
                 .into(),
         );
@@ -535,7 +535,7 @@ pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
                     String::new(),
                     vec![
                         switch(shown)
-                            .on_toggle_maybe(free.then(|| move |_| m(Msg::ShowInBar(id.clone()))))
+                            .on_toggle_maybe(free.then_some(move |_| m(Msg::ShowInBar(id.clone()))))
                             .into(),
                     ],
                 ));
@@ -547,21 +547,19 @@ pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
                     String::new(),
                     vec![
                         switch(vis)
-                            .on_toggle_maybe(free.then(|| {
-                                move |_| {
-                                    place(
-                                        &id,
-                                        Place {
-                                            visible: Some(!vis),
-                                            ..Place::default()
-                                        },
-                                        if vis {
-                                            format!("**{nm}** is off the desktop")
-                                        } else {
-                                            format!("**{nm}** is on the desktop")
-                                        },
-                                    )
-                                }
+                            .on_toggle_maybe(free.then_some(move |_| {
+                                place(
+                                    &id,
+                                    Place {
+                                        visible: Some(!vis),
+                                        ..Place::default()
+                                    },
+                                    if vis {
+                                        format!("**{nm}** is off the desktop")
+                                    } else {
+                                        format!("**{nm}** is on the desktop")
+                                    },
+                                )
                             }))
                             .into(),
                     ],
@@ -619,8 +617,7 @@ pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
                     "Keeps it above your windows. The pin on the widget does the same; drag its handle to move it.".into(),
                     vec![
                         switch(pinned)
-                            .on_toggle_maybe(free.then(|| {
-                                move |_| {
+                            .on_toggle_maybe(free.then_some(move |_| {
                                     place(
                                         &id2,
                                         Place {
@@ -633,8 +630,7 @@ pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
                                             format!("Pinned **{nm2}**")
                                         },
                                     )
-                                }
-                            }))
+                                }))
                             .into(),
                     ],
                 ),
@@ -652,8 +648,7 @@ pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
                     "Stops dragging, so a click never moves it by accident.".into(),
                     vec![
                         switch(locked)
-                            .on_toggle_maybe(free.then(|| {
-                                move |_| {
+                            .on_toggle_maybe(free.then_some(move |_| {
                                     place(
                                         &id3,
                                         Place {
@@ -666,8 +661,7 @@ pub fn plugin_sheet<'a>(app: &'a Komble, e: &'a Entry) -> Element<'a, Message> {
                                             "Locked in place".into()
                                         },
                                     )
-                                }
-                            }))
+                                }))
                             .into(),
                     ],
                 ),

@@ -48,11 +48,11 @@ pub fn state(scene: Option<&str>) -> Value {
         }
         v["missing"] = json!([]);
     }
-    if scene.contains("oldewe") {
-        if let Some(o) = v.as_object_mut() {
-            o.remove("available");
-            o.remove("removed");
-        }
+    if scene.contains("oldewe")
+        && let Some(o) = v.as_object_mut()
+    {
+        o.remove("available");
+        o.remove("removed");
     }
     v
 }
