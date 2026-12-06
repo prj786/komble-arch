@@ -1105,6 +1105,27 @@ pub async fn eep_list() -> Result<Vec<EepInstalled>, String> {
     Ok(installed_of(&run(&["list"]).await?))
 }
 
+/// The ids of the AppImages eep keeps (`eep add`: how Komble installs a
+/// catalogue AppImage since 0.27). Komble's own registry has none of them,
+/// so without these a catalogue card still said Install after its install.
+pub async fn appimage_ids() -> Vec<String> {
+    if !present() {
+        return Vec::new();
+    }
+    run(&["list"])
+        .await
+        .map(|v| appimage_ids_of(&v))
+        .unwrap_or_default()
+}
+
+fn appimage_ids_of(v: &Value) -> Vec<String> {
+    items(v, "apps")
+        .filter(|a| bool_of(a.get("bundle")) && string_of(a.get("source")) == "appimage")
+        .map(|a| string_of(a.get("id")))
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
 /// Every app in Applications, eep's own and every one found on the
 /// computer, each with its card's icon: the Installed page. Read locally
 /// (one `eep list --all`, the cards, two pacman queries). Empty without eep
@@ -1183,6 +1204,20 @@ pub async fn update_count() -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_appimage_eep_keeps_counts_as_installed() {
+        // `eep list` in the VM after Komble installed qView from the catalogue
+        let v = json!({"apps": [
+            {"bundle": true, "card": "/Applications/qView.eep", "id": "qview", "kind": "gui",
+             "name": "qView", "present": true, "source": "appimage", "version": ""},
+            {"bundle": false, "id": "bottles", "kind": "gui", "source": "nix"},
+            {"bundle": true, "id": "chipass", "kind": "gui", "source": "arch", "package": "chipass"},
+            {"bundle": true, "id": "", "source": "appimage"}
+        ], "bad_cards": [], "ok": true});
+        assert_eq!(appimage_ids_of(&v), ["qview"]);
+        assert!(appimage_ids_of(&json!({"ok": false})).is_empty());
+    }
 
     #[test]
     fn ids_never_become_flags() {

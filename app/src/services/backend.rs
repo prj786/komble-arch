@@ -212,9 +212,17 @@ impl Backend {
                     Task::perform(pacman::list_tracked_packages(a), |r| {
                         Reply::Tracked(names(r.unwrap_or_default(), "package"))
                     }),
-                    Task::perform(komble_core::appimage::list_appimages(b), |r| {
-                        Reply::AppImages(names(r.unwrap_or_default(), "id"))
-                    }),
+                    // Komble's registry, and the AppImages eep keeps (a
+                    // catalogue install goes through `eep add`)
+                    Task::perform(
+                        async move {
+                            let own = komble_core::appimage::list_appimages(b).await;
+                            let mut ids = names(own.unwrap_or_default(), "id");
+                            ids.extend(eep::appimage_ids().await);
+                            ids
+                        },
+                        Reply::AppImages,
+                    ),
                 ])
             }
             Backend::Demo(d) => Task::batch([
