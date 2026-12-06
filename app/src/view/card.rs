@@ -353,14 +353,10 @@ pub fn skeleton_card<'a>() -> Element<'a, Message> {
     let t = ewe::theme::tokens();
     let s = &t.size;
     let gap = s.space_s + s.space_xs;
-    let text_bar = |f: f32| {
-        container(skeleton(SkeletonShape::Text).fraction(f))
-            .padding(Padding::from([s.space_xs, 0.0]))
-    };
-    let title_bar = |f: f32| {
-        container(skeleton(SkeletonShape::Title).fraction(f))
-            .padding(Padding::from([s.space_xs, 0.0]))
-    };
+    // the skeleton's text and title bars keep their own 4px above and below
+    // (`.ewe-skel--text` / `--title`)
+    let text_bar = |f: f32| skeleton(SkeletonShape::Text).fraction(f);
+    let title_bar = |f: f32| skeleton(SkeletonShape::Title).fraction(f);
     let top = row![
         skeleton(SkeletonShape::Block)
             .width(s.icon_3xl)
@@ -370,13 +366,13 @@ pub fn skeleton_card<'a>() -> Element<'a, Message> {
             .width(Length::Fill),
     ]
     .spacing(gap);
-    let body = column![
-        top,
-        column![text_bar(1.0), text_bar(11.0 / 12.0)],
-        text_bar(0.6)
-    ]
-    .spacing(gap)
-    .width(Length::Fill);
+    // the summary keeps its two-line minimum, the foot its control-sm, the
+    // line centred in it
+    let summary = container(column![text_bar(1.0), text_bar(11.0 / 12.0)]).height(2.0 * s.line_md);
+    let foot = container(text_bar(0.6))
+        .height(s.control_sm)
+        .center_y(s.control_sm);
+    let body = column![top, summary, foot].spacing(gap).width(Length::Fill);
     container(body)
         .padding(gap + t.shape.border_1)
         .width(Length::Fill)

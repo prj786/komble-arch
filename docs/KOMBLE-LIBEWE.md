@@ -253,9 +253,29 @@ root out at that width (`--shot-width`) inside cage's 1280 px output and side.py
 `XDG_STATE_HOME` under it, a private bus (`dbus-run-session`) and a short runtime dir in headless
 cage — nothing reaches the owner's screen, config or session.
 
-## Measured
+## Measured (phase 1, 2026-12-06)
 
-(Filled in below as phase 1 closes — "Status".)
+Release build (`opt-level "s"`, fat LTO, tiny-skia at 3 — the workspace profile ewe Files uses),
+headless cage (pixman), the real back end in a warm throwaway home (`$S/home`: the AM catalog
+cached, 10 699 AppImages), Ewe Dark, 1280×720, `scripts/measure.sh` (one warm-up, then 7 runs,
+medians; "painted" = the first frame within 2 % of the settled frame at +5 s, by `grim` polling,
+16 ms resolution; PSS/RSS = the app and every process under it at +5 s). The box was shared with
+two other agents' builds (load average 5–12), so the two builds were measured back to back:
+
+|                                   | Komble 0.28.0 (Tauri + WebKitGTK, `/usr/bin/komble`) | komble-next (libewe, tiny-skia) |
+| --------------------------------- | ---------------------------------------------------- | ------------------------------- |
+| first frame                       | 600 ms                                               | **185 ms**                      |
+| painted (the catalog grid drawn)  | 1045 ms (701 ms on a quieter run)                    | **212 ms**                      |
+| PSS, total                        | 338.9 MB (komble 145 + WebKitWebProcess 177 + WebKitNetworkProcess 16) | **65 MB** (69 MB while `checkupdates` still runs) |
+| RSS, total                        | 585 MB                                               | 72 MB                           |
+| processes                         | 3                                                    | 1                               |
+
+`EWE_APPS_TRACE=1` marks (ewe-apps' `scripts/perf.sh`, medians of 7): `main` 2 ms, `window` 4,
+`catalog` 143 (the 10 699-entry catalog read from the cache, parsed and mapped on a worker),
+`painted` 155. With the dev mock's nine apps (`--shot`), the same build holds 31 MB PSS: most of
+the 65 MB is the AM catalog (every entry an `Item` of owned strings, the description twice —
+raw and plain — and the feed's parse transient in glibc's per-thread arenas). Phase 3: shared
+strings, one description, `malloc_trim` after the parse.
 
 ## Known differences from 0.28.0 (phase 1)
 
@@ -263,7 +283,11 @@ The app's doing, to settle in phase 2/3:
 
 - Text sits 1–2 px higher in iced than in WebKit at the same line height (titles, card names); the
   Segmented control's items are ~1 px narrower each (text metrics), so the search field is ~7 px
-  wider at 1280 px.
+  wider at 1280 px. A placeholder too long for its field is clipped, not ellipsized.
+- Scroll areas show libewe's thin scrollbar (the Scrollbar card) while they can scroll; WebKit's
+  overlay bar faded out.
+- "Refreshing…" (the catalog loading) is libewe's loading button: a spinner on the button at rest;
+  the page dimmed the whole button (disabled).
 - The pages phase 2 ports show their header and "Not in this build yet".
 - The app page's screenshots strip (`item.screenshots`) is not drawn: the AM catalog has none
   today; phase 2 can draw it with the icon service at `3 × control-2xl` tall.
@@ -286,6 +310,10 @@ The app's doing, to settle in phase 2/3:
   `styled(Type::Overline, …)`.
 - **Inside the pane Komble's cards sit on `surface-overlay`** (`.ewe-appwin__pane .ewe-appcard`);
   libewe's `Button::Card` is `surface-raised`, the pane's own fill — `style::card()`.
+
+- **komble-core's eep start test times itself** (`start_as` must answer in under 2 s): moved as it
+  was, it failed once in ~10 workspace runs while the box was at load 12 (two other agents
+  building). Not a regression; a candidate for a looser bound.
 
 ## libewe: gaps met (no libewe change was needed for phase 1)
 
@@ -323,9 +351,12 @@ Then phase 3 (lead): merge, parity shots of every scene, review, measurements, P
 
 ## Status
 
-- 2026-12-06: **phase 0 + 1** on `feat/komble-libewe`: the plan and inventory; reference shots of
-  0.28.0 from the dev mock (both themes, every page and state, 700/560 px) and the measuring
-  scripts; `komble-core` (80 tests: the moved ones + ctx, store, rt, launch) with the Tauri build
-  on top of it (clippy clean); `komble-next` — window, rail, Discover, For you, the app page,
-  icons, launch flags, `--shot=` scenes — 26 unit + 11 UI tests, clippy `-D warnings`, fmt, the
-  token lint; side-by-side shots in both themes. Measurements: "Measured".
+- 2026-12-06: **phase 0 + 1** on `feat/komble-libewe`: the plan and inventory; 112 reference shots
+  of 0.28.0 from the dev mock (56 scenes, both themes, 700/560 px) and the measuring scripts;
+  `komble-core` (80 tests: the moved ones + ctx, store, rt, launch) with the Tauri build on top of
+  it (clippy `-D warnings`, fmt); `komble-next` — window, rail, Discover, For you, the app page,
+  icons, launch flags, single instance (a second `--search=` lands in the first), `--version`,
+  18 `--shot=` scenes + 3 narrow ones — 26 unit + 11 UI tests, clippy `-D warnings`, fmt, the token
+  lint; 42 side-by-side pairs (old | new) in both themes, every one looked at: layout, words, sizes
+  and tokens match within the "Known differences". Painted in 212 ms vs 1045 ms, 65 MB PSS vs
+  339 MB, back to back ("Measured"). **Next**: the phase-2 slices; nothing is pushed or released.
