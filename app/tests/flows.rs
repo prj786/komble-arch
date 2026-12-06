@@ -25,7 +25,7 @@ use komble::model::installed::{self, Msg as IM};
 use komble::model::plugins::{Msg as PM, State};
 use komble::model::updates::{self, Msg as UM};
 use komble::model::wizard::Step;
-use komble::ops::{self, Dialog, Op};
+use komble::ops::{self, Dialog, Done, EepApp, EepVerb, Op};
 use komble::services::backend::Backend;
 use komble::services::launch::Launch;
 use komble::view::aur::AurMsg;
@@ -45,6 +45,8 @@ fn core() -> Core {
 struct Runner {
     rt: tokio::runtime::Runtime,
     streams: SelectAll<BoxStream<'static, Action<Message>>>,
+    /// Every message the tasks sent, in order.
+    log: Vec<Message>,
 }
 
 impl Runner {
@@ -55,7 +57,13 @@ impl Runner {
                 .build()
                 .expect("a runtime"),
             streams: SelectAll::new(),
+            log: Vec::new(),
         }
+    }
+
+    /// How many of the logged messages match.
+    fn count(&self, f: impl Fn(&Message) -> bool) -> usize {
+        self.log.iter().filter(|m| f(m)).count()
     }
 
     fn push(&mut self, t: Task<Message>) {
@@ -78,7 +86,7 @@ impl Runner {
         limit: Duration,
         until: impl Fn(&Komble) -> bool,
     ) -> bool {
-        let Runner { rt, streams } = self;
+        let Runner { rt, streams, log } = self;
         rt.block_on(async {
             let deadline = tokio::time::Instant::now() + limit;
             loop {
@@ -87,6 +95,7 @@ impl Runner {
                 }
                 match tokio::time::timeout_at(deadline, streams.next()).await {
                     Ok(Some(Action::Output(m))) => {
+                        log.push(m.clone());
                         let t = a.update(core, m);
                         if let Some(s) = iced_runtime::task::into_stream(t) {
                             streams.push(s);
@@ -426,4 +435,222 @@ fn closing_the_window_mid_install_keeps_the_process_and_a_second_launch_reopens_
         Some("install")
     );
     drop(r);
+}
+
+/// An op's answer (`Op::Done`) matching `f`.
+fn done_where(m: &Message, f: impl Fn(&Done) -> bool) -> bool {
+    matches!(m, Message::Ops(Op::Done(d)) if f(d))
+}
+
+#[test]
+fn a_transaction_on_one_app_never_starts_twice() {
+    let _pin = test::dark();
+    let send_twice = |demo: Demo, page: Page, op: Op, counts: &dyn Fn(&Done) -> bool| {
+        let (mut a, core) = (app(demo.clone()), core());
+        installed::demo_into(&mut a, &demo);
+        updates::demo_into(&mut a, &demo);
+        if page == Page::Plugins {
+            let mut r = Runner::new();
+            r.send(&mut a, &core, Message::Go(Page::Plugins));
+            assert!(r.run(&mut a, &core, SOON, |a| a.plugins.listing.is_some()));
+        }
+        a.page = page;
+        let mut r = Runner::new();
+        // the second press comes before the first's answer (or its first
+        // install-progress): it must not start a second transaction
+        r.send(&mut a, &core, Message::Ops(op.clone()));
+        r.send(&mut a, &core, Message::Ops(op.clone()));
+        r.run(&mut a, &core, SOON, |a| a.ops.inflight == 0);
+        r.count(|m| done_where(m, counts))
+    };
+    let ai = |d: &Done| matches!(d, Done::AppImage { id, .. } if id == "obsidian");
+    let update = Op::UpdateAppImage {
+        id: "obsidian".into(),
+        name: "Obsidian".into(),
+        latest: "1.9.14".into(),
+    };
+    assert_eq!(
+        send_twice(Demo::default(), Page::Updates, update, &ai),
+        1,
+        "an AppImage's update"
+    );
+    let remove = Op::RemoveAppImage {
+        id: "obsidian".into(),
+        name: "Obsidian".into(),
+    };
+    assert_eq!(
+        send_twice(Demo::default(), Page::Installed, remove, &ai),
+        1,
+        "its removal"
+    );
+    let pkg = Op::RemovePackage {
+        pkg: "yt-dlp".into(),
+        name: "yt-dlp".into(),
+    };
+    let is_pkg = |d: &Done| matches!(d, Done::Package { pkg, .. } if pkg == "yt-dlp");
+    assert_eq!(
+        send_twice(Demo::default(), Page::Installed, pkg, &is_pkg),
+        1,
+        "a package's removal"
+    );
+    let eep = Op::Eep(
+        EepVerb::Remove,
+        vec![EepApp {
+            eep: "firefox".into(),
+            name: "Firefox".into(),
+        }],
+    );
+    let is_eep = |d: &Done| matches!(d, Done::Eep { .. });
+    assert_eq!(
+        send_twice(Demo::default(), Page::Installed, eep, &is_eep),
+        1,
+        "eep on one app"
+    );
+    let fp = Op::InstallFirstParty {
+        pkg: "ewe-settings".into(),
+        latest: "0.21.0-beta".into(),
+    };
+    let is_desktop = |d: &Done| matches!(d, Done::Desktop { .. });
+    assert_eq!(
+        send_twice(Demo::default(), Page::Updates, fp, &is_desktop),
+        1,
+        "a desktop app"
+    );
+    let is_page = |d: &Done| matches!(d, Done::Page { .. });
+    assert_eq!(
+        send_twice(Demo::default(), Page::Settings, Op::InstallFuse2, &is_page),
+        1,
+        "fuse2"
+    );
+    let is_contrib = |d: &Done| matches!(d, Done::Contrib { .. });
+    assert_eq!(
+        send_twice(
+            Demo::default(),
+            Page::Updates,
+            Op::InstallPacmanContrib,
+            &is_contrib
+        ),
+        1,
+        "pacman-contrib"
+    );
+    let upgrade = Op::UpgradeSystem {
+        repo: true,
+        aur: false,
+    };
+    let is_upgrade = |d: &Done| matches!(d, Done::Upgrade { .. });
+    assert_eq!(
+        send_twice(Demo::default(), Page::Updates, upgrade, &is_upgrade),
+        1,
+        "-Syu"
+    );
+    let plugin = Op::InstallPlugin {
+        id: "ewe.vpn".into(),
+        ok: None,
+    };
+    assert_eq!(
+        send_twice(Demo::default(), Page::Plugins, plugin, &is_page),
+        1,
+        "a plugin"
+    );
+}
+
+#[test]
+fn updates_shows_an_appimage_busy_from_the_press_and_its_button_goes() {
+    let _pin = test::dark();
+    let demo = Demo {
+        hold: true,
+        ..Demo::default()
+    };
+    let (mut a, core) = (app(demo.clone()), core());
+    updates::demo_into(&mut a, &demo);
+    a.page = Page::Updates;
+    assert!(test::app(&a, &core).has_text("Obsidian"));
+    // pressed: no install-progress yet (the release still resolves)
+    let _ = a.update(
+        &core,
+        Message::Updates(UM::UpdateAppImage("obsidian".into())),
+    );
+    assert!(!a.store.progress.contains_key("obsidian"));
+    assert!(a.appimage_busy("obsidian"));
+    let msgs = {
+        let mut ui = test::app(&a, &core);
+        assert!(ui.has_text("Updating…"), "busy at once");
+        ui.click_text("Updating…");
+        ui.messages()
+    };
+    assert!(
+        !msgs
+            .iter()
+            .any(|m| matches!(m, Message::Updates(UM::UpdateAppImage(_)))),
+        "no Update button to press again"
+    );
+    // a second press that got through (a key, a stale frame) starts nothing
+    let _ = a.update(
+        &core,
+        Message::Updates(UM::UpdateAppImage("obsidian".into())),
+    );
+    assert_eq!(
+        a.ops
+            .take_asked()
+            .iter()
+            .filter(|c| *c == "update_appimage obsidian")
+            .count(),
+        2,
+        "asked twice"
+    );
+    assert_eq!(a.ops.inflight, 1, "run once");
+}
+
+#[test]
+fn a_windowless_komble_waits_for_the_next_step_of_a_run() {
+    let _pin = test::dark();
+    let (mut a, mut core) = (app(Demo::default()), core());
+    let mut r = Runner::new();
+    updates::demo_into(&mut a, &Demo::default());
+    a.page = Page::Updates;
+    r.send(&mut a, &core, Message::Updates(UM::UpdateAll));
+    // the window closes while the run goes on
+    core.windows.clear();
+    let _ = ops::window_closed(&mut a, &core);
+    assert!(a.ops.windowless && a.ops.lingering);
+    // between every message (where the runtime's one-second tick could
+    // land): while a step is still to come, Komble must not quit — not even
+    // in the gap between a step's answer and the next step's start, when
+    // komble-core holds no Working (passed as false here)
+    let early = std::cell::Cell::new(false);
+    assert!(r.run(&mut a, &core, Duration::from_secs(20), |a| {
+        if a.updates.running() && ops::may_exit(a, false) {
+            early.set(true);
+        }
+        !a.updates.running() && a.ops.inflight == 0
+    }));
+    assert!(!early.get(), "it would have quit with steps to go");
+    assert_eq!(a.ops.said, "System updated", "the run reached its end");
+    assert!(ops::may_exit(&a, false), "then it may go");
+    assert!(
+        !ops::may_exit(&a, true),
+        "not while komble-core still works"
+    );
+}
+
+#[test]
+fn an_op_chained_inside_a_chained_op_sends_both() {
+    let (mut a, core) = (app(Demo::default()), core());
+    let mut r = Runner::new();
+    let inner = Op::Then(
+        Box::new(Op::PokeShell),
+        Box::new(Message::Updates(UM::Block(1, true))),
+    );
+    let outer = Op::Then(
+        Box::new(inner),
+        Box::new(Message::Updates(UM::Block(2, true))),
+    );
+    r.send(&mut a, &core, Message::Ops(outer));
+    assert!(r.run(&mut a, &core, SOON, |a| a.updates.blocks.len() == 2));
+    let at = |n: usize| {
+        r.log
+            .iter()
+            .position(|m| matches!(m, Message::Updates(UM::Block(b, true)) if *b == n))
+    };
+    assert!(at(1) < at(2), "the inner op's message first");
 }

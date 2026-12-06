@@ -8,8 +8,11 @@
 //! all of it while they hover, so it listens to the window's drag directly
 //! (enter / leave / drop) rather than through a `drag_area`, which refuses a
 //! drop outside a `drop_target` and does not say when a drag hovers. Every
-//! drop is answered as a **copy**: the file stays where it was (the wizard
-//! copies it, `pacman -U` reads it).
+//! drop is answered to the dragging app as a **copy** (the drag never deletes
+//! its source). What happens to the file after is the install's: `pacman -U`
+//! reads it, the wizard copies an AppImage into the AppImage folder — but
+//! with eep ready the wizard's `eep add` **moves** it into Applications, as
+//! 0.28 did (the wizard says so: "It moves into Applications…").
 
 use std::path::PathBuf;
 

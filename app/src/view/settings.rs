@@ -198,10 +198,12 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
             for (label, ok) in info.checks() {
                 let mut c: Vec<Element<'a, Message>> = Vec::new();
                 if label.starts_with("FUSE") && !ok {
+                    // one pacman run at a time: the button waits while it runs
+                    let running = app.store.busy_pkgs.contains("fuse2");
                     c.push(
                         button("Install fuse2")
                             .size(ControlSize::Sm)
-                            .on_press(m(Msg::FixFuse))
+                            .on_press_maybe((!running).then(|| m(Msg::FixFuse)))
                             .into(),
                     );
                 }

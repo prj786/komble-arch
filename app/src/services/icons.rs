@@ -39,6 +39,11 @@ pub const FETCHES: usize = 6;
 const MISS_FOR: Duration = Duration::from_secs(24 * 3600);
 /// The largest icon file taken (the AM icons are a few KB; eep caps at 96 KB).
 const MAX_BYTES: usize = 4 * 1024 * 1024;
+/// What the disk cache of icons may weigh: the start prunes the least
+/// recently used above it ([`prune`]; ~4 000 of the catalog's icons).
+pub const DISK_MAX: u64 = 64 * 1024 * 1024;
+/// A half-written download older than this is a crash's leftover.
+const TMP_FOR: Duration = Duration::from_secs(3600);
 
 /// An icon at a size: its address and the device pixels of its side.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -317,10 +322,17 @@ async fn bytes_of(src: &str, cache: Option<&Path>) -> Option<Vec<u8>> {
         None => (None, None),
     };
     if let Some(hit) = hit.clone() {
-        let read = tokio::task::spawn_blocking(move || std::fs::read(hit).ok())
-            .await
-            .ok()
-            .flatten();
+        let read = tokio::task::spawn_blocking(move || {
+            let b = std::fs::read(&hit).ok()?;
+            // used now: the prune keeps the icons people look at
+            if let Ok(f) = std::fs::File::options().write(true).open(&hit) {
+                let _ = f.set_modified(SystemTime::now());
+            }
+            Some(b)
+        })
+        .await
+        .ok()
+        .flatten();
         if let Some(b) = read {
             return Some(b);
         }
@@ -360,6 +372,63 @@ async fn bytes_of(src: &str, cache: Option<&Path>) -> Option<Vec<u8>> {
         .await;
     }
     got
+}
+
+/// Keep the disk cache (`<cache>/icons`) in bounds: `.miss` markers older
+/// than a day and half-written downloads older than an hour go, then the
+/// least recently used icons (a hit renews a file's time) until the rest
+/// weigh at most `max` bytes. Blocking: the start runs it on a worker.
+/// Returns how many files went.
+pub fn prune(dir: &Path, max: u64, now: SystemTime) -> usize {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let age = |m: &std::fs::Metadata| {
+        m.modified()
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .unwrap_or_default()
+    };
+    let mut gone = 0;
+    let mut icons: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+    for e in read.flatten() {
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file() {
+            continue;
+        }
+        let path = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        let stale = if name.ends_with(".miss") {
+            Some(age(&m) > MISS_FOR)
+        } else if name.starts_with('.') && name.ends_with(".tmp") {
+            Some(age(&m) > TMP_FOR)
+        } else {
+            None
+        };
+        match stale {
+            Some(true) => {
+                if std::fs::remove_file(&path).is_ok() {
+                    gone += 1;
+                }
+            }
+            Some(false) => {}
+            None => icons.push((m.modified().unwrap_or(now), m.len(), path)),
+        }
+    }
+    let mut total: u64 = icons.iter().map(|(_, n, _)| n).sum();
+    if total > max {
+        icons.sort_by_key(|(t, _, _)| *t);
+        for (_, n, path) in icons {
+            if total <= max {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total -= n;
+                gone += 1;
+            }
+        }
+    }
+    gone
 }
 
 /// Decode `bytes` (PNG, JPEG, WebP, GIF, BMP, ICO or SVG) into a square of
@@ -453,6 +522,43 @@ mod tests {
         let mut out = std::io::Cursor::new(Vec::new());
         img.write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    #[test]
+    fn the_disk_cache_keeps_its_bounds_and_its_newest_icons() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        let file = |name: &str, bytes: usize, age_s: u64| {
+            let p = dir.path().join(name);
+            std::fs::write(&p, vec![0u8; bytes]).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(now - Duration::from_secs(age_s)).unwrap();
+        };
+        // four icons of 100 bytes, oldest first; misses and leftovers
+        file("aaaaaaaaaaaaaaaa", 100, 400);
+        file("bbbbbbbbbbbbbbbb", 100, 300);
+        file("cccccccccccccccc", 100, 200);
+        file("dddddddddddddddd", 100, 100);
+        file("eeeeeeeeeeeeeeee.miss", 0, 2 * 24 * 3600);
+        file("ffffffffffffffff.miss", 0, 60);
+        file(".1234.tmp", 50, 2 * 3600);
+        let gone = prune(dir.path(), 250, now);
+        let left: HashSet<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(gone, 4, "two old icons, an old miss, a leftover");
+        assert_eq!(
+            left,
+            HashSet::from([
+                "cccccccccccccccc".to_string(),
+                "dddddddddddddddd".to_string(),
+                "ffffffffffffffff.miss".to_string(),
+            ])
+        );
+        // within bounds: nothing more goes; a missing folder is no error
+        assert_eq!(prune(dir.path(), 250, now), 0);
+        assert_eq!(prune(&dir.path().join("none"), 0, now), 0);
     }
 
     #[test]

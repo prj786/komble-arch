@@ -9,6 +9,13 @@ fn main() -> ewe::iced::Result {
     if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
         komble::services::trim::limit_arenas();
     }
+    // Relaunch Komble exec'd this process in place of the old one: its bus
+    // name may still be the old one's for a moment (ops::after_relaunch)
+    if std::env::var_os(komble::ops::RELAUNCHED).is_some() {
+        // SAFETY: before any thread of ours exists
+        unsafe { std::env::remove_var(komble::ops::RELAUNCHED) };
+        komble::ops::after_relaunch(<komble::Komble as ewe::app::App>::ID);
+    }
     komble::services::trace::mark("main");
     // The software renderer unless the environment chose one: ewe Files
     // measured wgpu at ~250 ms of start-up and ~150 MB of PSS for a window of

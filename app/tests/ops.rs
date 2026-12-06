@@ -546,3 +546,132 @@ fn every_scene_of_the_ops_has_its_stand_in() {
     assert!(komble::app::demo_for("conflict").conflict);
     assert_eq!(komble::app::demo_for("restart").restart, "reboot");
 }
+
+#[test]
+fn a_restart_need_while_pacmans_question_waits_for_its_answer() {
+    let _pin = test::dark();
+    let (mut a, core) = (app(), core());
+    send(
+        &mut a,
+        &core,
+        Op::UpgradeSystem {
+            repo: true,
+            aur: false,
+        },
+    );
+    answer(
+        &mut a,
+        &core,
+        Done::Upgrade {
+            stage: Stage::Repo,
+            aur: false,
+            result: Ok(conflicts()),
+            then: None,
+        },
+    );
+    assert!(matches!(a.ops.dialog, Some(ops::Dialog::Conflict { .. })));
+    // a second launch's `--updates` opens Updates, which asks restart_state
+    answer(
+        &mut a,
+        &core,
+        Done::RestartState(Ok(
+            json!({ "level": "reboot", "reasons": ["linux"], "packages": ["linux"] }),
+        )),
+    );
+    assert!(
+        matches!(a.ops.dialog, Some(ops::Dialog::Conflict { .. })),
+        "the question keeps its dialog (and the upgrade its end)"
+    );
+    assert_eq!(
+        a.store.restart_need.as_ref().map(|r| r.level.as_str()),
+        Some("reboot")
+    );
+    send(&mut a, &core, Op::Conflict(false));
+    assert!(!a.store.upgrading, "the upgrade ended");
+    assert!(
+        matches!(a.ops.dialog, Some(ops::Dialog::Restart)),
+        "then the restart dialog"
+    );
+}
+
+#[test]
+fn a_transaction_before_settings_is_read_reads_settings_json_itself() {
+    let (mut a, core) = (app(), core());
+    assert!(!a.prefs.loaded);
+    assert!(a.knobs().from_file, "the defaults are not the person's");
+    let p = komble::model::settings::Prefs {
+        github_token: "ghp_x".into(),
+        appimage_dir: "/data/AppImages".into(),
+        ..Default::default()
+    };
+    let _ = a.update(&core, Message::Prefs(komble::model::settings::Msg::Read(p)));
+    let k = a.knobs();
+    assert!(!k.from_file);
+    assert_eq!(k.token.as_deref(), Some("ghp_x"));
+    assert_eq!(k.dir.as_deref(), Some("/data/AppImages"));
+}
+
+#[test]
+fn a_relaunch_waits_for_the_old_processs_bus_name() {
+    assert_eq!(ops::bus_name("komble-next"), "org.ewe.komble_next");
+    assert_eq!(ops::bus_name("komble"), "org.ewe.komble");
+    let c = ops::relaunch_command("/usr/bin/komble".into());
+    assert_eq!(
+        c.get_args().collect::<Vec<_>>(),
+        [std::ffi::OsStr::new("--updates")]
+    );
+    assert!(
+        c.get_envs()
+            .any(|(k, v)| k == ops::RELAUNCHED && v == Some(std::ffi::OsStr::new("1")))
+    );
+    let pause = std::time::Duration::from_millis(1);
+    // owned twice, then gone: free on the third look
+    let mut answers = vec![Some(false), Some(true), Some(true)];
+    let mut asked = 0;
+    assert!(ops::wait_free(
+        || {
+            asked += 1;
+            answers.pop().unwrap_or(None)
+        },
+        10,
+        pause
+    ));
+    assert_eq!(asked, 3);
+    // no bus: nothing to wait for
+    assert!(ops::wait_free(|| None, 10, pause));
+    // never released: it gives up (and the app runs anyway)
+    assert!(!ops::wait_free(|| Some(true), 3, pause));
+}
+
+#[test]
+fn for_you_and_discover_never_install_one_appimage_twice() {
+    let (mut a, core) = (
+        Komble::new(
+            Backend::Demo(Arc::new(Demo {
+                picks: true,
+                ..Demo::default()
+            })),
+            Launch::default(),
+        )
+        .with_demo_data(),
+        core(),
+    );
+    let rows = komble::model::foryou::pick_rows(&a.store.picks);
+    let lm = rows
+        .iter()
+        .find(|r| r.source == "appimage")
+        .and_then(|r| r.item.clone())
+        .expect("the demo's AppImage pick");
+    // Discover's card first: asked for, its release still resolving
+    send(&mut a, &core, Op::Install(Box::new(lm.clone())));
+    assert!(a.appimage_busy(&lm.id));
+    assert_eq!(a.ops.inflight, 1);
+    // then For you's pick of the same app: nothing starts, the row is free
+    send(
+        &mut a,
+        &core,
+        Op::InstallPick("lmstudio".into(), "appimage".into()),
+    );
+    assert_eq!(a.ops.inflight, 1, "one download");
+    assert!(a.foryou.busy.is_empty());
+}

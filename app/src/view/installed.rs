@@ -795,7 +795,10 @@ fn lists<'a>(app: &'a Komble) -> Vec<Element<'a, Message>> {
         let mut rows = Vec::new();
         for e in &l.appimages {
             let key = format!("ai:{}", e.id);
-            let act = if app.store.progress.contains_key(&e.id) {
+            // one transaction per AppImage at a time (ops' busy state)
+            let act = if app.store.removing.contains(&e.id) {
+                busy("Removing…".into())
+            } else if app.appimage_busy(&e.id) {
                 busy("Updating…".into())
             } else {
                 remove_button(armed(&key), &e.name, wrap(M::Confirm(key.clone())))
@@ -837,7 +840,11 @@ fn lists<'a>(app: &'a Komble) -> Vec<Element<'a, Message>> {
                 ]))),
                 Some(trail(vec![
                     source_mark(&d.source),
-                    remove_button(armed(&key), &d.package, wrap(M::Confirm(key.clone()))),
+                    if app.store.busy_pkgs.contains(&d.package) {
+                        busy("Removing…".into())
+                    } else {
+                        remove_button(armed(&key), &d.package, wrap(M::Confirm(key.clone())))
+                    },
                 ])),
                 RowSize::Tall,
             ));

@@ -424,3 +424,32 @@ fn komble_with_a_file_opens_the_wizard_or_the_package_installer() {
         Some("/home/you/Zed.AppImage")
     );
 }
+
+#[test]
+fn the_wizard_says_when_eep_moves_the_file_and_when_komble_copies_it() {
+    let _pin = test::dark();
+    for (eep, words, not) in [
+        (
+            false,
+            "Komble copies it to your AppImage folder, makes it executable and adds a menu entry with its icon. No password needed.",
+            "It moves into Applications",
+        ),
+        (
+            true,
+            "It moves into Applications as an app of its own, with a menu entry and its icon. You may be asked for your password.",
+            "Komble copies it",
+        ),
+    ] {
+        let (mut a, core) = (app(Demo::default()), core());
+        let _ = komble::view::wizard::open_wizard(&mut a, DEMO_APPIMAGE.into());
+        let mut info = demo_file_info(DEMO_APPIMAGE);
+        info.eep = eep;
+        let _ = a.update(
+            &core,
+            Message::Wizard(WizardMsg::Info(DEMO_APPIMAGE.into(), Ok(info))),
+        );
+        let mut ui = test::app(&a, &core);
+        assert!(ui.has_text(words), "eep {eep}: {words}");
+        assert!(!ui.has_text(not));
+    }
+}

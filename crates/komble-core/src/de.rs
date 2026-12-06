@@ -191,6 +191,24 @@ pub fn poke_updates() {
 // never silently install software. How the file got here (Nextcloud restore,
 // a manual copy) is not Komble's business — RFC-005.
 
+/// Whether a well-known name has an owner on the session bus (`None`: no
+/// bus, or it did not answer) — a relaunched Komble waits for its old
+/// process's single-instance name to go.
+pub async fn bus_name_owned(name: &str) -> Option<bool> {
+    let bus = zbus::Connection::session().await.ok()?;
+    let reply = bus
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "NameHasOwner",
+            &(name,),
+        )
+        .await
+        .ok()?;
+    reply.body().deserialize::<bool>().ok()
+}
+
 pub(crate) fn ewe_bin(name: &str) -> Option<std::path::PathBuf> {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
     let farm = std::path::PathBuf::from(&home)

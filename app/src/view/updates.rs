@@ -243,6 +243,8 @@ fn appimage_group<'a>(app: &'a Komble) -> Element<'a, Message> {
                             None => "Updating…".into(),
                         }
                     }),
+                    // asked for, its release still resolving (no progress yet)
+                    None if app.appimage_busy(&a.id) => busy("Updating…".into()),
                     None => button("Update")
                         .icon("download")
                         .size(ControlSize::Sm)

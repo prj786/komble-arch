@@ -194,6 +194,11 @@ pub enum Op {
     },
     /// Run an op, then send the message when it is over.
     Then(Box<Op>, Box<Message>),
+    /// Send these, one after the other (an op chained inside a chained op:
+    /// its own message, then the outer one).
+    Send(Vec<Message>),
+    /// `exec` of the new Komble failed (Relaunch Komble).
+    RelaunchFailed(String),
     // ---- the dialogs ----
     /// The conflict dialog's answer: remove them and update, or cancel.
     Conflict(bool),
@@ -227,8 +232,10 @@ pub enum ForYouJob {
         names: Vec<String>,
         aur_left: usize,
     },
-    /// An AppImage of a pick or of the manifest ("… again").
+    /// An AppImage of a pick or of the manifest ("… again"); `id` is held in
+    /// `ops.starting` until it is over (one transaction per AppImage).
     AppImage {
+        id: String,
         pick: bool,
         name: String,
         again: bool,
@@ -340,8 +347,8 @@ pub enum Back {
     File,
     /// `WizardMsg::Installed`.
     LocalAppImage,
-    /// `plugins::Msg::Ran { ok, .. }`.
-    Plugin(Option<String>),
+    /// `plugins::Msg::Ran { ok, .. }` for plugin `id`.
+    Plugin { id: String, ok: Option<String> },
     /// `settings::Msg::FuseDone`.
     Fuse2,
 }
@@ -362,7 +369,7 @@ impl Back {
             Back::AurBuilt(pkg) => Message::Aur(AurMsg::Built(pkg, text(result))),
             Back::File => Message::Aur(AurMsg::LocalInstalled(text(result))),
             Back::LocalAppImage => Message::Wizard(WizardMsg::Installed(result.map(|_| ()))),
-            Back::Plugin(ok) => Message::Plugins(crate::model::plugins::Msg::Ran {
+            Back::Plugin { ok, .. } => Message::Plugins(crate::model::plugins::Msg::Ran {
                 ok,
                 result: text(result),
             }),
@@ -390,8 +397,17 @@ pub struct Ops {
     pub dialog: Option<Dialog>,
     /// For you brought the system up to date this session (`ensureCurrent`).
     pub current: bool,
-    /// AppImage installs asked for and not answered: a second press waits.
+    /// Transactions asked for and not answered whose busy state the store
+    /// does not show yet: an AppImage's id (install, update: no
+    /// `install-progress` until its release resolved), `plugin:<id>`. A
+    /// second press waits.
     pub starting: HashSet<String>,
+    /// Transactions running (`job()` to its `Done`): the process stays
+    /// windowless until it is 0 (with nothing else at work, [`may_exit`]).
+    pub inflight: usize,
+    /// A restart need came while another dialog was open (the conflict
+    /// dialog): its dialog shows when the upgrade ends.
+    pub restart_queued: bool,
     /// The update check's last count (it notifies only when it moves).
     pub last_count: Option<usize>,
     /// The window is closed.
@@ -455,16 +471,21 @@ pub enum Job {
 
 /// What a transaction takes from Settings (settings.json, read at the start
 /// and on Save: `app.prefs.saved`).
-#[derive(Debug, Clone, Default)]
-struct Knobs {
-    token: Option<String>,
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Knobs {
+    pub token: Option<String>,
     /// Where AppImages go (`appimageDir`; none: the default).
-    dir: Option<String>,
+    pub dir: Option<String>,
+    /// Settings' read has not landed yet: the job reads settings.json itself.
+    pub from_file: bool,
 }
 
 const NO_RELEASE: &str =
     "No installable release found for this app. Try its download page instead.";
 const PASSWORD: &str = "You may be asked for your password…";
+/// The one-click fixes' packages (their busy mark in `store.busy_pkgs`).
+const FUSE2: &str = "fuse2";
+const CONTRIB: &str = "pacman-contrib";
 
 impl Op {
     /// What a page asked for, as the journal (`Ops::asked`) says it; `None`
@@ -502,6 +523,8 @@ impl Op {
             Op::InstallPlugin { id, .. } => format!("install_plugin {id}"),
             Op::PokeShell
             | Op::Then(..)
+            | Op::Send(_)
+            | Op::RelaunchFailed(_)
             | Op::Conflict(_)
             | Op::RestartNow
             | Op::RestartLater
@@ -579,7 +602,21 @@ impl Komble {
             }
         }
         match op {
-            Op::Then(op, m) => self.run(*op, Some(m)),
+            Op::Then(op, m) => {
+                // chained inside a chained op: both, its own message first
+                let next = match then {
+                    None => m,
+                    Some(outer) => Box::new(Message::Ops(Op::Send(vec![*m, *outer]))),
+                };
+                self.run(*op, Some(next))
+            }
+            Op::Send(msgs) => msgs
+                .into_iter()
+                .fold(Task::none(), |t, m| t.chain(Task::done(m))),
+            Op::RelaunchFailed(e) => Task::batch([
+                self.say(format!("Couldn’t relaunch Komble: {e}"), Say::Error, None),
+                finish(then),
+            ]),
             Op::Install(item) => self.install(*item, false, then),
             Op::InstallCurated(item) => self.install(*item, true, then),
             Op::Update(item) => {
@@ -633,6 +670,10 @@ impl Komble {
                 self.remove_package(pkg, what, ok, then)
             }
             Op::RemoveAppImage { id, name } => {
+                // one transaction per AppImage at a time
+                if self.appimage_busy(&id) {
+                    return finish(then);
+                }
                 self.store.removing.insert(id.clone());
                 let ok = format!("Removed **{name}**");
                 self.job(Job::RemoveAppImage(id.clone()), move |result| {
@@ -646,6 +687,13 @@ impl Komble {
                 })
             }
             Op::UpdateAppImage { id, name, latest } => {
+                // its first install-progress comes after the registry read and
+                // the release's resolve (a GitHub call): until then `starting`
+                // holds it, and a second press (or Update all) waits
+                if self.appimage_busy(&id) {
+                    return finish(then);
+                }
+                self.ops.starting.insert(id.clone());
                 let ok = format!("Updated **{name}** to {latest}");
                 self.job(Job::UpdateAppImage(id.clone()), move |result| {
                     Done::AppImage {
@@ -657,7 +705,12 @@ impl Komble {
                     }
                 })
             }
-            Op::UpgradeSystem { repo, aur } => self.upgrade(repo, aur, then),
+            Op::UpgradeSystem { repo, aur } => {
+                if self.store.upgrading {
+                    return finish(then);
+                }
+                self.upgrade(repo, aur, then)
+            }
             Op::RestartState => Task::batch([
                 self.job(Job::RestartState, Done::RestartState),
                 finish(then),
@@ -673,6 +726,9 @@ impl Komble {
                 Task::batch([poke, finish(then)])
             }
             Op::InstallFirstParty { pkg, latest } => {
+                if !self.store.busy_pkgs.insert(pkg.clone()) {
+                    return finish(then);
+                }
                 let name = display_name(&pkg);
                 let say = self.say(format!("Updating **{name}** to {latest}…"), Say::Info, None);
                 let step = DesktopStep::FirstParty {
@@ -701,6 +757,9 @@ impl Komble {
                 })
             }
             Op::InstallPacmanContrib => {
+                if !self.store.busy_pkgs.insert(CONTRIB.into()) {
+                    return finish(then);
+                }
                 let say = self.say(
                     format!("Installing **pacman-contrib**. {PASSWORD}"),
                     Say::Info,
@@ -712,7 +771,12 @@ impl Komble {
                 });
                 Task::batch([say, run])
             }
-            Op::InstallFuse2 => self.page_job(Job::Fuse2, Back::Fuse2, then),
+            Op::InstallFuse2 => {
+                if !self.store.busy_pkgs.insert(FUSE2.into()) {
+                    return finish(then);
+                }
+                self.page_job(Job::Fuse2, Back::Fuse2, then)
+            }
             Op::AurBuild { pkg, skip_pgp } => self.page_job(
                 Job::AurBuild {
                     pkg: pkg.clone(),
@@ -735,20 +799,28 @@ impl Komble {
                 Back::LocalAppImage,
                 then,
             ),
-            Op::InstallPlugin { id, ok } => match &self.backend {
-                // the dev mock's plugins answer from their own copy (Plugins' demo)
-                // (never the real ewe-plugin: no copy, no answer but a no)
-                Backend::Demo(_) => {
-                    let call = crate::model::plugins::Call::Install(id);
-                    let r = match self.plugins.demo.as_mut() {
-                        Some(state) => crate::model::plugins_demo::answer(state, &call),
-                        None => Err("The demo has no plugins.".into()),
-                    };
-                    let answer = Back::Plugin(ok).message(r.map(Value::String));
-                    Task::batch([Task::done(answer), finish(then)])
+            Op::InstallPlugin { id, ok } => {
+                if !self.ops.starting.insert(format!("plugin:{id}")) {
+                    return finish(then);
                 }
-                Backend::Real(_) => self.page_job(Job::InstallPlugin(id), Back::Plugin(ok), then),
-            },
+                let to = Back::Plugin { id: id.clone(), ok };
+                match &self.backend {
+                    // the dev mock's plugins answer from their own copy (Plugins'
+                    // demo; never the real ewe-plugin: no copy, no answer but a no)
+                    Backend::Demo(_) => {
+                        let call = crate::model::plugins::Call::Install(id);
+                        let r = match self.plugins.demo.as_mut() {
+                            Some(state) => crate::model::plugins_demo::answer(state, &call),
+                            None => Err("The demo has no plugins.".into()),
+                        };
+                        // counted like a job: its Done uncounts it
+                        self.ops.inflight += 1;
+                        let result = r.map(Value::String);
+                        Task::batch([Task::done(done(Done::Page { to, result })), finish(then)])
+                    }
+                    Backend::Real(_) => self.page_job(Job::InstallPlugin(id), to, then),
+                }
+            }
             Op::Conflict(yes) => {
                 let Some(Dialog::Conflict { aur, then, .. }) = self.ops.dialog.take() else {
                     return Task::none();
@@ -776,7 +848,10 @@ impl Komble {
                 }
                 finish(then)
             }
-            Op::Done(d) => self.done(*d),
+            Op::Done(d) => {
+                self.ops.inflight = self.ops.inflight.saturating_sub(1);
+                self.done(*d)
+            }
             Op::ToastOut(id) => {
                 self.toasts.dismiss(id);
                 finish(then)
@@ -806,7 +881,7 @@ impl Komble {
                 Task::none()
             }
             Op::Linger => {
-                if self.ops.windowless && !util::working() {
+                if may_exit(self, util::working()) {
                     return ewe::app::exit();
                 }
                 Task::none()
@@ -875,9 +950,10 @@ impl Komble {
             return Task::batch([say, run]);
         }
         // an AppImage: its progress is the card's state (install-progress)
-        if !self.ops.starting.insert(item.id.clone()) {
+        if self.appimage_busy(&item.id) {
             return finish(then);
         }
+        self.ops.starting.insert(item.id.clone());
         let (id, ok) = (item.id.clone(), format!("Installed **{}**", item.name));
         self.job(Job::InstallAppImage(Box::new(item)), move |result| {
             Done::AppImage {
@@ -914,6 +990,9 @@ impl Komble {
             let ok = format!("Removed **{name}**");
             return self.remove_package(item.pkg.clone(), format!("**{name}**"), ok, then);
         }
+        if self.appimage_busy(&item.id) {
+            return finish(then);
+        }
         // eep's (in Applications): eep asks for the password
         let say = if self
             .store
@@ -945,7 +1024,10 @@ impl Komble {
         ok: String,
         then: Then,
     ) -> Task<Message> {
-        self.store.busy_pkgs.insert(pkg.clone());
+        // one pacman run per package at a time
+        if !self.store.busy_pkgs.insert(pkg.clone()) {
+            return finish(then);
+        }
         let say = self.say(format!("Removing {what}. {PASSWORD}"), Say::Info, None);
         let run = self.job(Job::RemovePackage(pkg.clone()), move |result| {
             Done::Package {
@@ -961,7 +1043,9 @@ impl Komble {
 
     /// `actions.js` `eepRun`: busy while eep runs, the toasts every source
     /// has, eep's own words on a failure, the list read again after.
-    pub fn eep_run(&mut self, verb: EepVerb, apps: Vec<EepApp>, then: Then) -> Task<Message> {
+    pub fn eep_run(&mut self, verb: EepVerb, mut apps: Vec<EepApp>, then: Then) -> Task<Message> {
+        // an app eep already works on is not asked twice
+        apps.retain(|a| !self.store.eep_busy.contains_key(&format!("eep:{}", a.eep)));
         if apps.is_empty() {
             return finish(then);
         }
@@ -1024,8 +1108,15 @@ impl Komble {
                 );
                 return Task::batch([say, finish(then)]);
             };
+            if self.appimage_busy(&item.id) {
+                // Discover (or the app page) is at it already
+                self.foryou.busy.clear();
+                return finish(then);
+            }
+            self.ops.starting.insert(item.id.clone());
             self.foryou.install_note = format!("Installing {name}…");
             let job = ForYouJob::AppImage {
+                id: item.id.clone(),
                 pick: true,
                 name,
                 again: false,
@@ -1078,7 +1169,13 @@ impl Komble {
                 screenshots: Vec::new(),
                 source: String::new(),
             });
+            if self.appimage_busy(&item.id) {
+                self.foryou.busy.clear();
+                return finish(then);
+            }
+            self.ops.starting.insert(item.id.clone());
             let job = ForYouJob::AppImage {
+                id: item.id.clone(),
                 pick: false,
                 name,
                 again: true,
@@ -1182,6 +1279,9 @@ impl Komble {
         result: Result<Value, String>,
         then: Then,
     ) -> Task<Message> {
+        if let ForYouJob::AppImage { id, .. } = &job {
+            self.ops.starting.remove(id);
+        }
         match step {
             Step::Pending => {
                 let n = result.ok().and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -1324,6 +1424,10 @@ impl Komble {
     /// The end of a system upgrade: one toast, the lists read again.
     fn upgraded(&mut self, r: Result<Value, String>, then: Then) -> Task<Message> {
         self.store.upgrading = false;
+        // a restart need that came while the conflict dialog was open
+        if std::mem::take(&mut self.ops.restart_queued) && self.ops.dialog.is_none() {
+            self.ops.dialog = Some(Dialog::Restart);
+        }
         let say = match r {
             Ok(_) => self.say("System updated", Say::Success, None),
             Err(e) => self.say(e, Say::Error, None),
@@ -1334,7 +1438,13 @@ impl Komble {
     /// A restart need came: Updates keeps its alert, the dialog shows once.
     fn need_restart(&mut self, r: Restart) {
         self.store.restart_need = Some(r);
-        self.ops.dialog = Some(Dialog::Restart);
+        match self.ops.dialog {
+            None => self.ops.dialog = Some(Dialog::Restart),
+            Some(Dialog::Restart) => {}
+            // the conflict dialog waits for its answer (and holds the upgrade's
+            // `then`): the restart dialog comes after it
+            Some(Dialog::Conflict { .. }) => self.ops.restart_queued = true,
+        }
     }
 
     fn restart(&mut self, kind: String, dialog: bool, then: Then) -> Task<Message> {
@@ -1505,6 +1615,9 @@ impl Komble {
                 Task::none()
             }
             Done::Desktop { step, result, then } => {
+                if let DesktopStep::FirstParty { pkg, .. } = &step {
+                    self.store.busy_pkgs.remove(pkg);
+                }
                 let failed = |needs_terminal: bool| {
                     Task::done(Message::Updates(crate::model::updates::Msg::DesktopFailed(
                         needs_terminal,
@@ -1541,6 +1654,7 @@ impl Komble {
                 said.chain(finish(then))
             }
             Done::Contrib { result, then } => {
+                self.store.busy_pkgs.remove(CONTRIB);
                 let said = match result {
                     Ok(_) => self.say(
                         "Installed **pacman-contrib**. Checking for system updates…",
@@ -1551,7 +1665,18 @@ impl Komble {
                 };
                 Task::batch([said, finish(then)])
             }
-            Done::Page { to, result } => Task::done(to.message(result)),
+            Done::Page { to, result } => {
+                match &to {
+                    Back::Fuse2 => {
+                        self.store.busy_pkgs.remove(FUSE2);
+                    }
+                    Back::Plugin { id, .. } => {
+                        self.ops.starting.remove(&format!("plugin:{id}"));
+                    }
+                    _ => {}
+                }
+                Task::done(to.message(result))
+            }
             Done::Restarted {
                 kind,
                 dialog,
@@ -1658,17 +1783,11 @@ impl Komble {
             }
         })
         .then(|()| ewe::desktop::blocking(|| relaunch_now().to_string()))
-        .map(|e| {
-            Message::Ops(Op::Done(Box::new(Done::Restarted {
-                kind: String::new(),
-                dialog: false,
-                result: Err(format!("Couldn’t relaunch Komble: {e}")),
-            })))
-        })
+        .map(|e| Message::Ops(Op::RelaunchFailed(e)))
     }
 
     /// A page's own transaction: its answer goes back to the page.
-    fn page_job(&self, job: Job, to: Back, then: Then) -> Task<Message> {
+    fn page_job(&mut self, job: Job, to: Back, then: Then) -> Task<Message> {
         Task::batch([
             self.job(job, move |result| Done::Page { to, result }),
             finish(then),
@@ -1677,17 +1796,15 @@ impl Komble {
 
     /// Run a transaction: komble-core in a task, or the stand-in.
     fn job(
-        &self,
+        &mut self,
         job: Job,
         then: impl FnOnce(Result<Value, String>) -> Done + Send + 'static,
     ) -> Task<Message> {
+        // counted until its Done: a windowless Komble waits for it
+        self.ops.inflight += 1;
         match &self.backend {
             Backend::Real(ctx) => {
-                let saved = &self.prefs.saved;
-                let knobs = Knobs {
-                    token: saved.token(),
-                    dir: Some(saved.appimage_dir.clone()).filter(|d| !d.trim().is_empty()),
-                };
+                let knobs = self.knobs();
                 Task::perform(real(ctx.clone(), job, knobs), move |r| done(then(r)))
             }
             Backend::Demo(d) => {
@@ -1704,6 +1821,54 @@ impl Komble {
             }
         }
     }
+}
+
+impl Komble {
+    /// An AppImage with a transaction in flight: asked for (`starting`),
+    /// downloading or integrating (`progress`), being removed (`removing`).
+    pub fn appimage_busy(&self, id: &str) -> bool {
+        self.ops.starting.contains(id)
+            || self.store.progress.contains_key(id)
+            || self.store.removing.contains(id)
+    }
+
+    /// What a transaction takes from Settings: what settings.json holds once
+    /// Settings read it at the start; until then the job reads the file
+    /// itself (a transaction started in the first instant still gets the
+    /// person's AppImage folder and token).
+    pub fn knobs(&self) -> Knobs {
+        if !self.prefs.loaded {
+            return Knobs {
+                from_file: true,
+                ..Knobs::default()
+            };
+        }
+        let saved = &self.prefs.saved;
+        Knobs {
+            token: saved.token(),
+            dir: Some(saved.appimage_dir.clone()).filter(|d| !d.trim().is_empty()),
+            from_file: false,
+        }
+    }
+}
+
+/// Whether a windowless Komble may quit now: no transaction running
+/// (`working`: komble-core's own count; `ops.inflight`: from `job()` to its
+/// `Done`, which covers a job not yet polled) and no page in the middle of a
+/// run whose next step is still to come (Updates' queue, For you's install,
+/// a system upgrade, a build, the wizard, a plugin command, a fix).
+pub fn may_exit(app: &Komble, working: bool) -> bool {
+    app.ops.windowless
+        && !working
+        && app.ops.inflight == 0
+        && !app.updates.running()
+        && app.foryou.busy.is_empty()
+        && !app.store.upgrading
+        && app.store.fixing.is_none()
+        && !app.aur.building
+        && !app.aur.installing_local
+        && !app.wizard.as_ref().is_some_and(|w| !w.can_close())
+        && app.plugins.busy.is_empty()
 }
 
 /// "**Name**", or "3 apps".
@@ -1769,7 +1934,20 @@ fn restart_of(v: Option<&Value>) -> Option<Restart> {
 
 async fn real(ctx: Ctx, job: Job, knobs: Knobs) -> Result<Value, String> {
     let log = |r: Result<String, String>| r.map(Value::String);
-    let Knobs { token, dir } = knobs;
+    let Knobs { token, dir, .. } = if knobs.from_file {
+        // Settings' read has not landed: settings.json, off this thread
+        let c = ctx.clone();
+        let p = tokio::task::spawn_blocking(move || crate::model::settings::read(&c))
+            .await
+            .unwrap_or_default();
+        Knobs {
+            token: p.token(),
+            dir: Some(p.appimage_dir).filter(|d| !d.trim().is_empty()),
+            from_file: false,
+        }
+    } else {
+        knobs
+    };
     match job {
         Job::InstallPackage { pkg, ewe: false } => log(pacman::install_package(ctx, pkg).await),
         Job::InstallPackage { pkg, ewe: true } => {
@@ -1901,7 +2079,63 @@ fn relaunch_now() -> std::io::Error {
         .filter(|p| p.is_file())
         .or_else(|| std::env::args_os().next().map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("komble"));
-    std::process::Command::new(exe).arg("--updates").exec()
+    relaunch_command(exe).exec()
+}
+
+/// The environment variable that tells a Komble it replaced the one before
+/// it (Relaunch Komble): it waits for the old one's bus name to go.
+pub const RELAUNCHED: &str = "KOMBLE_RELAUNCHED";
+
+/// `exe --updates`, marked as a relaunch.
+pub fn relaunch_command(exe: PathBuf) -> std::process::Command {
+    let mut c = std::process::Command::new(exe);
+    c.arg("--updates").env(RELAUNCHED, "1");
+    c
+}
+
+/// libewe's single-instance bus name for an app id (`app/single.rs`
+/// `bus_name`: `org.ewe.<id>`, every other character `_`).
+pub fn bus_name(id: &str) -> String {
+    let clean: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("org.ewe.{clean}")
+}
+
+/// Ask `owned()` (is the name still owned? `None`: no bus) up to `tries`
+/// times, `pause` apart, until it is free; whether it is.
+pub fn wait_free(mut owned: impl FnMut() -> Option<bool>, tries: u32, pause: Duration) -> bool {
+    for i in 0..tries {
+        if owned() != Some(true) {
+            return true;
+        }
+        if i + 1 < tries {
+            std::thread::sleep(pause);
+        }
+    }
+    false
+}
+
+/// The start of a relaunched Komble (main, before the app runs): `exec`
+/// closed the old process's bus connection, but the bus may not have
+/// dropped its name yet — claimed too early, the new process would hand its
+/// arguments to the dying one and run without being the one instance. Wait
+/// for the name to go (3 s at most).
+pub fn after_relaunch(id: &str) {
+    let name = bus_name(id);
+    wait_free(
+        || komble_core::rt::block_on(komble_core::de::bus_name_owned(&name)),
+        30,
+        // a poll of the bus, not motion: 30 × 100 ms = 3 s at most
+        Duration::from_millis(100), // ewe-lint: allow - a bus poll's pace, not motion
+    );
 }
 
 // ---- the stand-in (dev-mock.html's answers) -----------------------------------------
@@ -2119,6 +2353,12 @@ pub fn start(app: &Komble) -> Task<Message> {
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| home.join(".config"));
         let _ = std::fs::remove_file(config.join("autostart/Komble.desktop"));
+        // the icon disk cache kept in bounds (a catalogue's worth of icons)
+        crate::services::icons::prune(
+            &ctx.dirs().cache.join("icons"),
+            crate::services::icons::DISK_MAX,
+            std::time::SystemTime::now(),
+        );
         komble_core::registry::mirror_manifest(&ctx);
         appimage::ensure_run_dirs(ctx);
     })
@@ -2162,15 +2402,16 @@ pub fn event(app: &mut Komble, e: Event) -> Task<Message> {
 }
 
 /// The window closed (`Settings::exit_on_close` is off): Komble quits,
-/// unless a transaction is in flight (`util::Working` — a pacman run under
-/// pkexec, a makepkg build, a download). Then the process stays without a
-/// window until the work is done, and a second launch brings the window back.
+/// unless work is in flight ([`may_exit`]: a transaction — a pacman run under
+/// pkexec, a makepkg build, a download — or a run whose next step is to come).
+/// Then the process stays without a window until it is done (a tick a second
+/// asks again), and a second launch brings the window back.
 pub fn window_closed(app: &mut Komble, core: &Core) -> Task<Message> {
     if !core.windows.is_empty() {
         return Task::none();
     }
     app.ops.windowless = true;
-    if util::working() {
+    if !may_exit(app, util::working()) {
         app.ops.lingering = true;
         return Task::none();
     }

@@ -127,6 +127,8 @@ pub struct Settings {
     /// eep, where it is on PATH.
     pub eep: Option<Eep>,
     pub rechecking: bool,
+    /// settings.json was read (`saved` is the person's, not the defaults).
+    pub loaded: bool,
 }
 
 /// What Settings does.
@@ -274,6 +276,7 @@ pub fn update(app: &mut Komble, msg: Msg) -> Task<Message> {
         Msg::Read(p) => {
             s.saved = p.clone();
             s.draft = p;
+            s.loaded = true;
             Task::none()
         }
         Msg::System(info, start) => {

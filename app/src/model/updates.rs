@@ -233,6 +233,17 @@ fn wrap(m: Msg) -> Message {
 }
 
 impl Updates {
+    /// A run is under way (an update, a fix, steps still queued) — a check
+    /// alone is not: a windowless Komble waits for this (`ops::may_exit`).
+    pub fn running(&self) -> bool {
+        self.working
+            || self.ewe_working
+            || self.updating_all
+            || self.eep_working
+            || self.fixing_contrib
+            || !self.queue.is_empty()
+    }
+
     /// Any action runs: every action button waits (Update all and Upgrade
     /// system once ran two makepkg pipelines side by side).
     pub fn busy_any(&self) -> bool {
