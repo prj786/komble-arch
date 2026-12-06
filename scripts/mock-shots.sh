@@ -163,6 +163,21 @@ scene settings-end "pane=Settings" 1280 "$end"
 expect settings-end "$(has '.ewe-appwin__pane' 'Privileged helper')"
 scene settings-eepnotready "pane=Settings&eepnotready"
 expect settings-eepnotready "$(has '.ewe-appwin__pane' 'Not ready')"
+# Plugins + Settings, the states the first set left out (phase 2, plugins slice)
+for id in acme.clock me.weather acme.notes ewe.vpn ewe.clipboard ewe.passwords ewe.media; do
+  scene "plugins-sheet-${id#*.}" "pane=Plugins&options=$id"
+  expect "plugins-sheet-${id#*.}" "document.querySelector('.ewe-sheet__title')"
+done
+scene plugins-sheet-dock-armed "pane=Plugins&options=ewe.dock" 1280 "__shot.clickText('.ewe-sheet__foot .ewe-btn', /Remove/)"
+expect plugins-sheet-dock-armed "$(has '.ewe-sheet__foot' 'Remove Dock')"
+scene plugins-on "pane=Plugins" 1280 "$(seg On)"
+expect plugins-on "__shot.seg('On')"
+scene plugins-off "pane=Plugins" 1280 "$(seg 'Not installed')"
+expect plugins-off "__shot.seg('Not installed')"
+scene plugins-oldewe "pane=Plugins&oldewe"
+expect plugins-oldewe "$(has '.ewe-section__title' '^Installed')"
+scene settings-advanced "pane=Settings" 1280 "document.querySelector('[aria-label^=Show]')?.click()" "$end"
+expect settings-advanced "$(has '.ewe-appwin__pane' 'Copy manifest')"
 # AUR
 scene aur "pane=AUR"
 expect aur "$(has '.ewe-appwin__pane' 'Read the PKGBUILD')"

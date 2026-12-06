@@ -12,8 +12,10 @@ pub mod discover;
 pub mod foryou;
 pub mod icon;
 pub mod installed;
-pub mod placeholder;
+pub mod plugin_sheet;
+pub mod plugins;
 pub mod rail;
+pub mod settings;
 pub mod style;
 pub mod updates;
 pub mod wizard;
@@ -111,7 +113,8 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
         Page::Installed => installed::view(app, &layout),
         Page::Updates => updates::view(app, &layout),
         Page::Aur => aur::view(app, &layout),
-        other => placeholder::view(other),
+        Page::Plugins => plugins::view(app, &layout),
+        Page::Settings => settings::view(app, &layout),
     };
     let shell = ewe::widget::app_shell(rail::view(app, &layout), page);
     let shell: Element<'a, Message> = match (app.launch.shot_width, app.launch.shot_height) {
@@ -129,6 +132,8 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
     let shell = ewe::widget::modal(shell, dialogs::layer(app));
     // the install wizard, and the drop zone while files hover
     let shell = wizard::layers(app, &layout, shell);
+    // the plugin sheet (Plugins only)
+    let shell = plugin_sheet::layer(app, shell, &layout);
     // the toasts over every layer (App.svelte: `.toasts` is the top layer, over
     // its dialogs), on a layer of their own so the window's widgets keep their
     // state when a toast comes or goes

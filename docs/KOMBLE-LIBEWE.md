@@ -605,3 +605,57 @@ app a drag hovers. Always a copy: the file stays where it was.
   tests; clippy `-D warnings`, fmt, the token lint. The real back end opened a file given
   on the command line in headless cage with logging stubs (only read-only calls ran).
   Installs go through `services/ops_shim.rs` until the merge.
+- 2026-12-06: **phase 2 — plugins + settings** on `komble/plugins`: Plugins.svelte, PluginRow,
+  PluginSheet (with Add plugin and New plugin) and Settings.svelte. Files: `view/plugins.rs` (the
+  page, the row, the page helpers this slice shares), `view/plugin_sheet.rs` (the three sheets and
+  their layer), `view/settings.rs`, `model/plugins.rs` (entries, `Call`, `update`, scenes),
+  `model/plugins_demo.rs` (the dev mock's plugins and its state verbs), `model/settings.rs`;
+  `app.rs` got `Message::Plugins` / `Message::Prefs`, the `plugins` / `prefs` fields and one call
+  each in `go`, `route` (`--options=<id>`), `init` (settings.json + the system check), `Focused`,
+  `Escape`, `subscription` and `shot()`; `view/mod.rs` the two pages and `plugin_sheet::layer`
+  under the toaster. Every write is the call 0.28 made: `Call` → `plugins::execute` → komble-core
+  `plugins.rs` → `ewe-plugin` (which alone writes `[plugins]` through `ewe-conf`); option changes
+  settle 350 ms and are written one after another; settings.json goes through `settings::write`
+  (`komble_core::store`, the six keys persist.js wrote). 17 UI tests (`tests/plugins.rs`), one end
+  to end (`tests/plugins_stub.rs`: every call through komble-core against a logging `ewe-plugin`
+  / `ewe-conf` in a throwaway HOME, argv compared), 7 model tests; clippy, fmt, token lint clean.
+  Scenes: `plugins`, `-end`, `-none`, `-on`, `-off`, `-oldewe`, `-add`, `-new`, `-safemode`,
+  `-error`, `-loading`, `-sheet-<id's last part>` (`-dock-armed`: Remove pressed once),
+  `settings`, `-end`, `-eepnotready`, `-advanced`, narrow 700/560; `mock-shots.sh` got the 12
+  states the first reference set lacked. 46 pairs side by side (22 scenes × 2 themes + narrow),
+  every one looked at.
+  - **The ops seam.** Installing a plugin from ewe (its missing packages through pacman first)
+    and Settings' Install fuse2 go through `ops_shim::install_plugin` (`model/plugins.rs`) and
+    `ops_shim::install_fuse2` (`model/settings.rs`): shims of the shape ops is expected to offer
+    (`async fn(id) -> Result<_, String>`), calling komble-core as 0.28 did (the core holds the
+    Working guard over the pacman run). Point them at `ops.rs` when it lands. `settings.saved`
+    (`app.prefs.saved`) is what the file holds: `appimage_dir`, `notify_updates` and the token
+    for ops; saving also sets `app.github_token`.
+  - **Differences left**: the sheet does not slide in (libewe's `with_sheet` does, but its header
+    has no lead tile or subtitle, so the card and its layer are built here); a click a control
+    takes (the filter, a header button) leaves a sheet open, where bits-ui closed it on any press
+    outside; an option's pick shows at once (0.28 waited for the re-read); a typed number or text
+    is written on Enter or when its sheet closes or switches (0.28: on blur — iced has no blur);
+    a colour option's swatch opens a popover with its `#rrggbb` (WebKit opened GTK's chooser); the
+    filter applies at once (0.28's applied at the next re-read: `keep` closed over `show`, a
+    Svelte reactivity slip — the "plugins-on/-off" references show it unfiltered); New plugin's
+    "Created …" toast stays (0.28 replaced it at once with "Done"); Show advanced options keeps
+    the fields' unsaved edits (0.28's store re-sync dropped them); switches have no accessible
+    name; the Kinds checkboxes wrap to a third line at 400 px (each label ~1 px wider); ⋯ buttons
+    carry libewe's tooltip.
+  - **Gotchas**: `switch(..).label(..)` draws a visible label beside the switch. A toast's
+    `**bold**` parts are spans `ui.has_text` cannot find as one text (this slice keeps its last
+    words in `plugins.said` for tests). In a scene, `listed.chain(Task::future(pause).then(
+    snap_to_end))` never scrolled; a `Task::batch` with its own pause does (`plugins::to_end`).
+    The sheet card needs `opaque`, or a click on its empty body falls through to the row under
+    it (a stack levitates the cursor only over an interactive child); the outside-close is a
+    `mouse_area` around the window, which fires only when no control took the press. The
+    token lint reads `// ewe-lint: allow (` as a rule list: give the reason after a dash. A test
+    running core calls: make the async fn public and `komble_core::rt::block_on` it, with the
+    stub at `$HOME/.config/quickshell/../../bin/<tool>` (komble-core's `ewe_bin`) asserted
+    before the first call — otherwise `/usr/bin/ewe-plugin`, the real one, runs.
+  - **libewe**: `sheet(..)` with a `lead(..)` and `subtitle(..)` (and rows outside that switch it
+    without the outside-click closing it) would replace `plugin_sheet::card` and its layer;
+    `switch(..)` with an accessible name only; a ghost danger button (Remove at rest: built with
+    `Button::custom`); a colour field (`#rrggbb`, swatch, picker); a full-width button with its
+    label at the start (`.folder-btn`); `text_field(..).on_blur(..)`.

@@ -139,6 +139,10 @@ pub enum Message {
     Wizard(WizardMsg),
     /// A drag over the window: enter, leave, drop (services/drop.rs).
     Drop(ewe::transfer::DropEvent),
+    /// Plugins: the list, the rows, the sheets (model/plugins.rs).
+    Plugins(crate::model::plugins::Msg),
+    /// Settings: settings.json, the system checks (model/settings.rs).
+    Prefs(crate::model::settings::Msg),
 }
 
 pub struct Komble {
@@ -171,6 +175,10 @@ pub struct Komble {
     pub painted: bool,
     /// The ops' dialog and the process's state (`app/src/ops.rs`).
     pub ops: crate::ops::Ops,
+    /// Plugins' page (model/plugins.rs).
+    pub plugins: crate::model::plugins::Plugins,
+    /// Settings' page and what settings.json holds (model/settings.rs).
+    pub prefs: crate::model::settings::Settings,
 }
 
 impl std::fmt::Debug for Komble {
@@ -231,6 +239,8 @@ impl Komble {
             paint_pending: false,
             painted: false,
             ops: crate::ops::Ops::default(),
+            plugins: crate::model::plugins::Plugins::new(),
+            prefs: crate::model::settings::Settings::default(),
         }
     }
 
@@ -313,20 +323,28 @@ impl Komble {
                 self.page = Page::Discover;
                 self.discover_changed()
             }
-            Route::Options(_) => {
-                // phase 2: Plugins opens that plugin's sheet once its list is read
+            Route::Options(id) => {
+                // Plugins opens that plugin's sheet once its list is read
                 self.routed = true;
+                self.plugins.pending_options = Some(id.clone());
+                if self.page == Page::Plugins {
+                    return crate::model::plugins::load(self);
+                }
                 self.go(Page::Plugins)
             }
         }
     }
 
     fn go(&mut self, page: Page) -> Task<Message> {
+        // the page already open stays as it is (the Svelte page did not mount again)
+        let again = self.page == page;
         self.page = page;
         match page {
             Page::ForYou => self.read_for_you(),
-            Page::Installed => installed::open(self),
-            Page::Updates => updates::open(self),
+            Page::Installed if !again => installed::open(self),
+            Page::Updates if !again => updates::open(self),
+            Page::Plugins if !again => crate::model::plugins::shown(self),
+            Page::Settings if !again => crate::model::settings::shown(self),
             _ => Task::none(),
         }
     }
@@ -585,6 +603,13 @@ impl Komble {
             }
             return filtered;
         }
+        // Plugins and Settings (model/plugins.rs, model/settings.rs)
+        if let Some(t) = crate::model::plugins::scene(self, base) {
+            return t;
+        }
+        if let Some(t) = crate::model::settings::scene(self, base) {
+            return t;
+        }
         match base {
             "discover-popular" => {
                 self.discover.curated = "editors".into();
@@ -714,7 +739,7 @@ impl App for Komble {
             None => Backend::Real(Ctx::system(events::emitter())),
         };
         let mut app = Komble::new(backend, launch.clone());
-        let mut tasks = vec![app.load()];
+        let mut tasks = vec![app.load(), crate::model::settings::start(&app)];
         tasks.push(app.route(&launch.route));
         if let Some(scene) = launch.shot.clone() {
             tasks.push(app.scene_start(&scene));
@@ -825,8 +850,13 @@ impl App for Komble {
             Message::Focused if self.page == Page::ForYou && self.foryou.busy.is_empty() => {
                 self.read_for_you()
             }
-            Message::Focused => Task::none(),
+            Message::Focused => crate::model::plugins::focused(self),
             Message::Escape => {
+                // the top layer first: the plugin sheet (or its colour
+                // popover), the wizard, the app page
+                if self.plugins.sheet.is_some() || self.plugins.color_open.is_some() {
+                    return crate::model::plugins::escape(self);
+                }
                 if !wizard_view::escape(self) {
                     self.detail = None;
                 }
@@ -837,6 +867,8 @@ impl App for Komble {
             Message::Aur(m) => aur_page::update(self, m),
             Message::Wizard(m) => wizard_view::update(self, m),
             Message::Drop(e) => wizard_view::dropped(self, e),
+            Message::Plugins(m) => crate::model::plugins::update(self, m),
+            Message::Prefs(m) => crate::model::settings::update(self, m),
         }
     }
 
@@ -894,6 +926,7 @@ impl App for Komble {
                     .map(|_| Message::ForYou(ForYouMsg::ReadAgain)),
             );
         }
+        subs.push(crate::model::plugins::subscription(self));
         if self.paint_pending {
             // one frame after the catalog is in: the mark that says "painted"
             subs.push(window::frames().map(|_| Message::Painted));
