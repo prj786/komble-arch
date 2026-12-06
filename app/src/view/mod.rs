@@ -6,6 +6,7 @@
 
 pub mod card;
 pub mod detail;
+pub mod dialogs;
 pub mod discover;
 pub mod foryou;
 pub mod icon;
@@ -13,7 +14,7 @@ pub mod placeholder;
 pub mod rail;
 pub mod style;
 
-use ewe::iced::widget::{container, mouse_area, opaque, stack};
+use ewe::iced::widget::{container, mouse_area, opaque, space, stack};
 use ewe::prelude::*;
 use ewe::widget::shell::RAIL_COMPACT_BELOW;
 use ewe::widget::toaster;
@@ -66,8 +67,11 @@ pub struct Layout {
 
 impl Layout {
     pub fn of(app: &Komble, core: &ewe::app::Core) -> Layout {
-        let width = app.launch.shot_width.unwrap_or(core.window_size.width);
-        let height = app.launch.shot_height.unwrap_or(core.window_size.height);
+        // the window there is: a window made again after the first one
+        // closed (ops::reopen) is not the runtime's `window_size`
+        let size = core.windows.first().map_or(core.window_size, |w| w.size);
+        let width = app.launch.shot_width.unwrap_or(size.width);
+        let height = app.launch.shot_height.unwrap_or(size.height);
         Layout {
             width,
             height,
@@ -110,11 +114,29 @@ pub fn window<'a>(app: &'a Komble, core: &'a ewe::app::Core) -> Element<'a, Mess
             .height(h.map_or(Length::Fill, Length::Fixed))
             .into(),
     };
-    let shell = toaster(shell, &app.toasts, Message::Toast);
-    match &app.detail {
+    let shell = match &app.detail {
         Some(d) => modal_card(shell, detail::view(app, d, &layout), Message::CloseDetail),
         None => shell,
-    }
+    };
+    // the ops' dialogs (conflict, restart) over everything but the toasts
+    let shell = ewe::widget::modal(shell, dialogs::layer(app));
+    // the toasts over every layer (the page's toasts sat above its dialogs),
+    // on a layer of their own so the window's widgets keep their state when
+    // a toast comes or goes
+    let toasts = toaster(
+        space().width(Length::Fill).height(Length::Fill),
+        &app.toasts,
+        Message::Toast,
+    );
+    // `.toasts { bottom: space-s + space-xs }`: the toaster stands at
+    // `window-gap`, the page's toasts stood that much higher
+    let s = ewe::theme::tokens().size;
+    let lift = (s.space_s + s.space_xs - s.window_gap).max(0.0);
+    let toasts = container(toasts).padding(Padding {
+        bottom: lift,
+        ..Padding::ZERO
+    });
+    stack![shell, toasts].into()
 }
 
 /// `card` centred over a scrim that covers `base`: the app page is a large

@@ -293,6 +293,28 @@ The app's doing, to settle in phase 2/3:
   today; phase 2 can draw it with the icon service at `3 × control-2xl` tall.
 - Strings are in code, not a Fluent catalogue (phase 2 "words"); Komble had no Georgian.
 
+The ops (phase 2), against the 15 ops scenes:
+
+- **Toasts**: no 2 px timer line (libewe draws it only on a toast with an action; the page drew
+  it on every toast); the busy spinner is neutral (the page's was `accent`); one line with an
+  ellipsis (the page clamped at three: a pacman log tail shows its first line). A busy toast
+  ("…") goes after its time like the page's, but the dismissal is a task (`Op::ToastOut`), so a
+  hover does not hold it.
+- The app page's "Updating… N%" is libewe's loading button (the primary at rest with a spinner);
+  the page's was a disabled primary with a spinner — the same call as phase 1's "Refreshing…".
+- For you's install note (view/foryou.rs, phase 1): libewe's inline alert always has a title in
+  the tone colour, so the note reads as an info-coloured title; the page's was body text in
+  `text-primary`. Its banner's "Install N" looks disabled while an install runs (the page's CSS
+  kept the hero button's look although it was disabled).
+- The text of the conflict dialog's description wraps one word earlier (iced's text is a little
+  wider than WebKit's, as in phase 1).
+- Kept on purpose (sturdier, same words): a second press on an AppImage's Install while its
+  release is resolved does nothing (the page started a second download); a transaction's answer
+  marks the cards at once (eep's changed apps, the package) before the lists are read again;
+  "Relaunch Komble" execs `komble --updates` (Tauri's restart repeated the launch's arguments);
+  a window brought back by a second launch keeps the app's state and opens on Discover or the
+  launch's page (the page was built anew).
+
 ## Gotchas met in phase 1
 
 - **A strut is a child, so it takes a spacing slot.** `row![space().height(32), lead, …].spacing(12)`
@@ -315,6 +337,22 @@ The app's doing, to settle in phase 2/3:
   was, it failed once in ~10 workspace runs while the box was at load 12 (two other agents
   building). Not a regression; a candidate for a looser bound.
 
+- **libewe's runtime keeps `core.window` = the first window's id after it closed.** With
+  `exit_on_close` off, a window made again with `Core::open_window(WindowSpec::new(MAIN))` is not
+  the main one: `core.window_size` and `compact()` stay at the old window's, and the runtime's
+  raise on `activate` targets the dead id. `view::Layout::of` reads `core.windows.first()`, and
+  `ops::reopen` raises the new window itself.
+- **`toaster(content, …)` is `content` while no toast shows and a stack while one does**: the
+  root widget changes type and iced builds the whole widget tree again (scroll offsets, focus)
+  each time a toast comes or goes. The toasts are a layer of their own over a `space`
+  (`view::window`). The app page's `modal_card` changes the root the same way (phase 1).
+- **The demo's lists never move**: reading them again after a stand-in transaction would undo
+  what it marked, so the ops skip the refresh on the demo back end (`refresh_installed`).
+- **`util::working()` is one count for the process**: a test that holds `util::Working` changes it
+  for every test running beside it — only one test holds it.
+- **bash**: `${2:-new Promise(() => {})}` ends at the first `}`; mock-shots.sh's `hang` sets its
+  default on a line of its own.
+
 ## libewe: gaps met (no libewe change was needed for phase 1)
 
 - `modal` takes only libewe's own `Dialog` card; the app page is a custom card (icon, meta,
@@ -333,6 +371,12 @@ The app's doing, to settle in phase 2/3:
   app-side).
 - `list_in` pads 4 px inside the border (CSS: 1 + 4) and has no row gap (CSS: 2 px); For you builds
   its well (`view/foryou.rs` `well`).
+- (ops) Toast: the timer line on every timed toast, a busy toast that still times out (and pauses
+  on hover), the spinner in `accent`, up to three lines. `toaster` the same widget shape with and
+  without toasts.
+- (ops) The runtime: a window of kind `MAIN` opened after the main one closed should become the
+  main window (`core.window`, `window_size`, the raise on `activate`).
+- (ops) `inline_alert` with a description and no title (For you's install note).
 
 ## Phase 2: the split
 
@@ -349,6 +393,50 @@ arm each (the seams are in: `Message::Ops`, `Page::*`, `Reply`, `Store`).
 
 Then phase 3 (lead): merge, parity shots of every scene, review, measurements, PKGBUILD + CI.
 
+### The ops API (`app/src/ops.rs`): what the other pages call
+
+A view sends `Message::Ops(op)`; a page's `update` arm runs one itself with
+`self.op(op)` (it returns the `Task`). `Op::Then(Box::new(op), Box::new(msg))`
+sends `msg` when `op` is over, whatever came of it (Updates' "check again",
+`updateAll`'s next step). Every op keeps the shared busy state in `Store`, says
+what the 0.28 component said in a toast and reads what changed again (the real
+back end; the demo's lists never move, so a stand-in transaction leaves what it
+marked).
+
+| op | from | does (the 0.28 spec) |
+|---|---|---|
+| `Install(item)`, `InstallCurated(item)`, `Update(item)`, `Remove(item)` | cards, the app page | AppCard / CuratedCard / AppDetail: eep → `eepRun`; AUR → `Review`; a repository or ewe package → pacman / first-party under `busy_pkgs`; an AppImage → `installFromItem`, its `progress` the card's state; `Remove` arms first (4 s) |
+| `Review(pkg)` | anything AUR | `store.aur_review = Some(pkg)` (For you also fills `store.aur_queue`), the app page closes, page = Aur. **The AUR page takes `store.aur_review` (`Option::take`) and opens that review.** |
+| `Eep(EepVerb::{Install, Update, Remove, Hide}, vec![EepApp { eep, name }])` | Installed (remove / hide), Updates (eep updates) | `actions.js` `eepRun`: `eep_busy["eep:<id>"]`, the toasts, eep's words on a failure, `eep available` again |
+| `RemovePackage { pkg, name }` | Installed's tiles and lists | `busy_pkgs`, "Removing **name** (pkg)…", "Removed **pkg**", the lists again |
+| `RemoveAppImage { id, name }` | Installed | `store.removing` (the tile's "Removing…"), "Removed **name**" |
+| `UpdateAppImage { id, name, latest }` | Updates | `progress[id]` from `install-progress`, "Updated **name** to latest" |
+| `UpgradeSystem { repo, aur }` | Updates' `systemUpgradeAll` | the toast, `-Syu`, pacman's question as the conflict dialog (yes → the rerun with `--ask 4`, no → "Update canceled. Nothing was changed."), the restart dialog, then the AUR rebuilds, "System updated"; `store.upgrading` while it runs |
+| `RestartState` | Updates, when it opens | `restart_state` → `store.restart_need` (Updates' alert) and the dialog, once |
+| `Restart(kind)` | Updates' alert button | `restart_action`; "komble" execs the new Komble (`--updates`) once no work is in flight |
+| `PokeShell` | Updates, after its check | `de::poke_shell_updates` (every privileged run pokes by itself) |
+| `FixNeed { need, app, key }` | the app page, Installed's needs | `store.fixing` ("Getting it…", every fix button waits), "Done. Restart **app** to use it.", `needs(key)` again (`Reply::Needs`) |
+| `InstallPick`, `DismissPick`, `InstallMissing`, `InstallManifest` | For you | ForYou.svelte's flows (`ensureCurrent` first, `install_note`, `install_error`, the picks read again) |
+
+- **Store fields ops fills** (read them, don't keep copies): `busy_pkgs`,
+  `eep_busy` ("eep:<id>" → install | update | remove | hide), `progress` (id →
+  `Progress { downloaded, total, integrating, stage }`, from `install-progress`;
+  `stage` is the AUR build's and first-party's), `removing` (AppImage ids),
+  `fixing`, `upgrading`, `restart_need` (`Restart { level, reasons, packages }`),
+  `aur_review`, `aur_queue`, `build_log` (`install-log`: package → log), `ewe_log`
+  (`ewe-update` lines as Updates formatted them, the last 400).
+- **Toasts**: `self.say(words, Say::Info | Success | Warning | Error, ms)` is
+  stores.js `toast()`: one at a time, the close button, 5 s, 8 s for a failure, or
+  `ms`; an info line ending in "…" shows the spinner and still goes after its time.
+- **Events**: `Message::Event` is `ops::event` (`install-progress`, `install-log`,
+  `eep-changed`, `ewe-update`).
+- **Dialogs**: `view/dialogs.rs` (conflict, restart) over the window; the toasts
+  over every layer, on a layer of their own (`view::window`).
+- **Scenes**: `ops::scene` runs before phase 1's scenes in `shot()`; the demo's
+  stand-in (`ops::fake`, `Demo { hold, fail, conflict, restart }`) answers every
+  transaction with dev-mock.html's events — nothing is installed in a test or a
+  shot.
+
 ## Status
 
 - 2026-12-06: **phase 0 + 1** on `feat/komble-libewe`: the plan and inventory; 112 reference shots
@@ -360,3 +448,18 @@ Then phase 3 (lead): merge, parity shots of every scene, review, measurements, P
   lint; 42 side-by-side pairs (old | new) in both themes, every one looked at: layout, words, sizes
   and tokens match within the "Known differences". Painted in 212 ms vs 1045 ms, 65 MB PSS vs
   339 MB, back to back ("Measured"). **Next**: the phase-2 slices; nothing is pushed or released.
+- 2026-12-06: **phase 2, ops** on `komble/ops` (to merge): `app/src/ops.rs` — every install,
+  update and removal of the 0.28 page through komble-core (repository, first-party, the AUR
+  hand-off, AppImages, eep), the busy state in `Store`, the toasts, `install-progress` /
+  `install-log` / `eep-changed` / `ewe-update`, the conflict and restart dialogs
+  (`view/dialogs.rs`, "Relaunch Komble" execs the new binary), remove's two presses, For you's
+  flows, AppNeeds' fix, the window closing while a transaction finishes and a second launch
+  bringing it back, the six-hourly check and its notification, the start's manifest mirror and
+  autostart clean-up; the API the other pages call is "The ops API" above. A stand-in for the
+  demo back end (`ops::fake`) sends dev-mock.html's events, so `--shot` scenes and tests run the
+  real flow and nothing is installed. 17 flow tests (`tests/ops.rs`; 80 + 26 + 11 more in the
+  workspace), clippy `-D warnings`, fmt, the token lint. 15 ops scenes (`ops-*`, `conflict`,
+  `restart`) beside 0.28 in both themes — 13 new reference scenes in `mock-shots.sh` (the page's
+  stores set as a transaction sets them) — every pair looked at: the words, states and layout
+  match within "Known differences" (ops). Not run: a real transaction, the notification on a
+  live bus, the relaunch (all behind the stand-in by design).

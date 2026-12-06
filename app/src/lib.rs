@@ -10,6 +10,7 @@
 
 pub mod app;
 pub mod model;
+pub mod ops;
 pub mod services;
 pub mod view;
 

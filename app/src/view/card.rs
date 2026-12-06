@@ -200,7 +200,7 @@ pub fn app_card<'a>(app: &Komble, item: &Item, height: f32) -> Element<'a, Messa
     let s = &t.size;
     let store = &app.store;
     let live = store.live(item);
-    let prog = store.progress.get(&item.id).copied();
+    let prog = store.progress.get(&item.id).cloned();
     let eep_verb = if item.is_eep() {
         store.eep_busy.get(&item.id).cloned()
     } else {
@@ -217,10 +217,10 @@ pub fn app_card<'a>(app: &Komble, item: &Item, height: f32) -> Element<'a, Messa
         Some("update") => "Updating",
         _ => "Installing",
     };
-    let pct = prog.and_then(|p| p.percent());
+    let pct = prog.as_ref().and_then(|p| p.percent());
 
     let foot: Element<'a, Message> = if prog.is_some() || busy {
-        let label = if prog.is_some_and(|p| p.integrating) {
+        let label = if prog.as_ref().is_some_and(|p| p.integrating) {
             "Adding to the app menu…".to_string()
         } else {
             match pct {
@@ -327,10 +327,11 @@ pub fn curated_card<'a>(
             .on_press(Message::Ops(Op::Review(item.pkg.clone())))
             .into()
     } else {
+        // CuratedCard names a package by its package in the toasts
         button("Install")
             .variant(Variant::Primary)
             .size(ControlSize::Sm)
-            .on_press(Message::Ops(Op::Install(Box::new(item.clone()))))
+            .on_press(Message::Ops(Op::InstallCurated(Box::new(item.clone()))))
             .into()
     };
     let foot = row![m, trail]

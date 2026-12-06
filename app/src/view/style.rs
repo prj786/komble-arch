@@ -60,3 +60,27 @@ pub fn app_tile(side: f32, hovered: bool) -> Container<'static> {
         }
     })
 }
+
+/// `pre.log`: what pacman, makepkg or eep printed, on `surface-sunken` with
+/// a 1px `border-subtle`, `primary` corners, `text-secondary`; inside an
+/// alert (`.ewe-alert .log`) on `surface-base` in `text-primary`.
+pub fn log(in_alert: bool) -> Container<'static> {
+    Container::custom(move |t: &Theme| {
+        let tk = t.tokens();
+        let c = &tk.color;
+        ewe::iced::widget::container::Style {
+            background: Some(bg(if in_alert {
+                c.surface_base
+            } else {
+                c.surface_sunken
+            })),
+            border: outline(c.border_subtle, tk.shape.border_1, tk.shape.primary),
+            text_color: Some(color(if in_alert {
+                c.text_primary
+            } else {
+                c.text_secondary
+            })),
+            ..Default::default()
+        }
+    })
+}

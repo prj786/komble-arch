@@ -8,12 +8,15 @@ use super::item::{Item, Kind};
 use crate::services::backend::Pick;
 
 /// An install or update the back end reports (`install-progress`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Progress {
     pub downloaded: u64,
     pub total: u64,
     /// "integrating": adding to the app menu.
     pub integrating: bool,
+    /// What an AUR build or a first-party install is at (`stage`: clone,
+    /// keys, build, install, resolve …); "" for a download.
+    pub stage: String,
 }
 
 impl Progress {
@@ -55,6 +58,44 @@ pub struct Store {
     pub progress: HashMap<String, Progress>,
     /// The rail's Updates count (phase 2 fills it).
     pub updates_count: usize,
+    // ---- ops (app/src/ops.rs): what a transaction in flight or just done
+    // left for every page to read ----
+    /// AppImage ids with a removal in flight (Installed's "Removing…").
+    pub removing: HashSet<String>,
+    /// The need being fixed ("Getting it…"); every fix button waits on it.
+    pub fixing: Option<String>,
+    /// A system upgrade (`Op::UpgradeSystem`) is running: Updates' buttons wait.
+    pub upgrading: bool,
+    /// What still has to restart after an upgrade (`RestartNeed`): Updates
+    /// keeps its alert until it is acted on; the dialog shows it once.
+    pub restart_need: Option<Restart>,
+    /// An AUR package whose PKGBUILD review the AUR page opens (the page
+    /// takes it), and the rest of a restore's AUR list behind it.
+    pub aur_review: Option<String>,
+    pub aur_queue: Vec<String>,
+    /// The last `install-log` of a build, by package (the AUR page's log).
+    pub build_log: HashMap<String, String>,
+    /// The streamed lines of an in-app ewe update (`ewe-update`), the last 400.
+    pub ewe_log: Vec<String>,
+}
+
+/// What an upgrade left that is not running yet (komble-core's
+/// `RestartNeed`): `level` reboot | logout | shell | komble.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Restart {
+    pub level: String,
+    pub reasons: Vec<String>,
+    pub packages: Vec<String>,
+}
+
+impl Restart {
+    pub fn of(r: &komble_core::pacman::RestartNeed) -> Option<Restart> {
+        (!r.level.is_empty() && r.level != "none").then(|| Restart {
+            level: r.level.clone(),
+            reasons: r.reasons.clone(),
+            packages: r.packages.clone(),
+        })
+    }
 }
 
 impl Store {

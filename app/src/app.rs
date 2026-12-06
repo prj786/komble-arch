@@ -79,26 +79,9 @@ pub enum ForYouMsg {
     DismissError,
 }
 
-/// What a card's or a row's button asks for. The phase-2 seam: installs,
-/// updates and removals run there (ops); phase 1 only routes the AUR review.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Op {
-    Install(Box<Item>),
-    Update(Box<Item>),
-    Remove(Box<Item>),
-    /// The PKGBUILD review for an AUR package: never a one-click build.
-    Review(String),
-    /// A pick: (package, source).
-    InstallPick(String, String),
-    /// "Dismiss" one pick, or all (`None`).
-    DismissPick(Option<String>),
-    /// Every missing repository app of the manifest, in one transaction.
-    InstallMissing,
-    /// One app of the manifest.
-    InstallManifest(String),
-    /// What an installed app needs (needs.rs).
-    FixNeed(String),
-}
+/// What a card's or a row's button asks for: installs, updates and removals
+/// (`app/src/ops.rs`).
+pub use crate::ops::Op;
 
 /// The `--shot` scene's steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +145,8 @@ pub struct Komble {
     /// The catalog is in and a frame has not been drawn since: `painted`.
     pub paint_pending: bool,
     pub painted: bool,
+    /// The ops' dialog and the process's state (`app/src/ops.rs`).
+    pub ops: crate::ops::Ops,
 }
 
 impl std::fmt::Debug for Komble {
@@ -175,7 +160,7 @@ impl std::fmt::Debug for Komble {
 
 /// The demo's options for a `--shot` scene (dev-mock.html's query parameters).
 pub fn demo_for(scene: &str) -> Demo {
-    Demo {
+    let mut d = Demo {
         loading: scene == "discover-loading",
         picks: scene.contains("picks"),
         no_manifest: scene.contains("nomanifest") || scene == "foryou-empty",
@@ -183,7 +168,10 @@ pub fn demo_for(scene: &str) -> Demo {
         eep_down: scene.contains("eepdown"),
         empty: scene.contains("-empty") && scene.starts_with("installed"),
         needs: scene.contains("needs"),
-    }
+        ..Demo::default()
+    };
+    crate::ops::demo_for(scene, &mut d);
+    d
 }
 
 impl Komble {
@@ -210,6 +198,7 @@ impl Komble {
             scale: 1.0,
             paint_pending: false,
             painted: false,
+            ops: crate::ops::Ops::default(),
         }
     }
 
@@ -516,35 +505,6 @@ impl Komble {
         Task::batch(tasks)
     }
 
-    /// The phase-2 seam. Phase 1 installs nothing: the AUR review routes to
-    /// its page, everything else says it is not in this build.
-    fn op(&mut self, op: Op) -> Task<Message> {
-        match op {
-            Op::Review(_) => {
-                self.detail = None;
-                self.go(Page::Aur)
-            }
-            Op::Remove(_) if self.detail.as_ref().is_some_and(|d| !d.confirming) => {
-                // two steps: the first press arms it for 4 s
-                if let Some(d) = self.detail.as_mut() {
-                    d.confirming = true;
-                }
-                Task::future(async {
-                    tokio::time::sleep(Duration::from_secs(4)).await;
-                    Message::Disarm
-                })
-            }
-            _ => {
-                if let Some(d) = self.detail.as_mut() {
-                    d.confirming = false;
-                }
-                self.toasts
-                    .push(toast("Installing and removing are not in this build yet."));
-                Task::none()
-            }
-        }
-    }
-
     /// `--shot=<scene>`: the scene's state, once the demo's answers are in
     /// (what `scripts/mock-shots.sh` clicks in the old page).
     fn shot(&mut self) -> Task<Message> {
@@ -554,6 +514,9 @@ impl Komble {
         let base = scene
             .trim_start_matches("narrow-700-")
             .trim_start_matches("narrow-560-");
+        if let Some(t) = crate::ops::scene(self, base) {
+            return t;
+        }
         // the filters the old harness typed or clicked (the eep source only
         // exists once eep answered, so all of it waits for the data)
         let (query, source) = match base {
@@ -677,10 +640,13 @@ impl App for Komble {
         // no minimum size: Hyprland gives a tiled window its tile whatever it
         // asks for (the Tauri window asked for none either); not remembered:
         // the Tauri window opened at 1180 × 760 every time
+        // the window closes, the process stays while a transaction runs
+        // (ops::window_closed decides)
         Settings {
             size: WINDOW,
             min_size: None,
             remember_windows: false,
+            exit_on_close: false,
             ..Settings::default()
         }
     }
@@ -709,6 +675,7 @@ impl App for Komble {
                 .map(Message::Settings),
             );
         }
+        tasks.push(crate::ops::start(&app));
         // phase 2: an .AppImage opens the install wizard, a package file the
         // local install view (launch.open)
         (app, Task::batch(tasks))
@@ -735,13 +702,7 @@ impl App for Komble {
                 Task::none()
             }
             Message::Reply(r) => self.reply(*r),
-            Message::Event(e) => {
-                // phase 2 (ops): install-progress, eep-changed, ewe-update
-                if e.name == "eep-changed" {
-                    return self.backend.eep(false).map(|r| Message::Reply(Box::new(r)));
-                }
-                Task::none()
-            }
+            Message::Event(e) => crate::ops::event(self, e),
             Message::IconsWanted(w) => self.icons.wanted(w).map(Message::Icon),
             Message::Icon(l) => {
                 self.icons.loaded(l);
@@ -810,8 +771,17 @@ impl App for Komble {
         Self::NAME.to_string()
     }
 
-    fn activate(&mut self, _core: &Core, args: Args) -> Task<Message> {
-        Task::done(Message::Activated(Box::new(Launch::parse(&args))))
+    fn activate(&mut self, core: &Core, args: Args) -> Task<Message> {
+        // a window again when the last one closed while work went on
+        let window = crate::ops::reopen(self, core);
+        Task::batch([
+            window,
+            Task::done(Message::Activated(Box::new(Launch::parse(&args)))),
+        ])
+    }
+
+    fn window_closed(&mut self, core: &Core, _window: ewe::app::Window) -> Task<Message> {
+        crate::ops::window_closed(self, core)
     }
 
     fn shortcuts(&self) -> Shortcuts<Message> {
@@ -850,6 +820,7 @@ impl App for Komble {
             // one frame after the catalog is in: the mark that says "painted"
             subs.push(window::frames().map(|_| Message::Painted));
         }
+        subs.push(crate::ops::subscription(self));
         Subscription::batch(subs)
     }
 }
