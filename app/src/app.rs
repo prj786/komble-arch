@@ -306,17 +306,22 @@ impl Komble {
                 // Plugins opens that plugin's sheet once its list is read
                 self.routed = true;
                 self.plugins.pending_options = Some(id.clone());
+                if self.page == Page::Plugins {
+                    return crate::model::plugins::load(self);
+                }
                 self.go(Page::Plugins)
             }
         }
     }
 
     fn go(&mut self, page: Page) -> Task<Message> {
+        // the page already open stays as it is (the Svelte page did not mount again)
+        let again = self.page == page;
         self.page = page;
         match page {
             Page::ForYou => self.read_for_you(),
-            Page::Plugins => crate::model::plugins::shown(self),
-            Page::Settings => crate::model::settings::shown(self),
+            Page::Plugins if !again => crate::model::plugins::shown(self),
+            Page::Settings if !again => crate::model::settings::shown(self),
             _ => Task::none(),
         }
     }

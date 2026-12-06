@@ -371,7 +371,7 @@ Then phase 3 (lead): merge, parity shots of every scene, review, measurements, P
   under the toaster. Every write is the call 0.28 made: `Call` → `plugins::execute` → komble-core
   `plugins.rs` → `ewe-plugin` (which alone writes `[plugins]` through `ewe-conf`); option changes
   settle 350 ms and are written one after another; settings.json goes through `settings::write`
-  (`komble_core::store`, the six keys persist.js wrote). 16 UI tests (`tests/plugins.rs`), one end
+  (`komble_core::store`, the six keys persist.js wrote). 17 UI tests (`tests/plugins.rs`), one end
   to end (`tests/plugins_stub.rs`: every call through komble-core against a logging `ewe-plugin`
   / `ewe-conf` in a throwaway HOME, argv compared), 7 model tests; clippy, fmt, token lint clean.
   Scenes: `plugins`, `-end`, `-none`, `-on`, `-off`, `-oldewe`, `-add`, `-new`, `-safemode`,

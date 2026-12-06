@@ -417,10 +417,10 @@ fn options_flag_opens_that_sheet_once_the_list_is_read() {
     assert_eq!(a.plugins.sheet, None, "not before the list");
     let _ = komble::model::plugins::update(&mut a, Msg::Listed(Ok(plugins_demo::state(None))));
     assert_eq!(a.plugins.sheet, Some(Sheet::Plugin("ewe.dock".into())));
-    // a plugin this machine does not know: a word, no sheet
+    // a plugin this machine does not know: a word; the open sheet stays
     let _ = a.route(&Route::Options("acme.nothing".into()));
     let _ = komble::model::plugins::update(&mut a, Msg::Listed(Ok(plugins_demo::state(None))));
-    assert_eq!(a.plugins.sheet, None);
+    assert_eq!(a.plugins.sheet, Some(Sheet::Plugin("ewe.dock".into())));
     let _pin = test::dark();
     assert!(
         test::app(&a, &core)
@@ -431,6 +431,18 @@ fn options_flag_opens_that_sheet_once_the_list_is_read() {
     let _ = a.update(&core, Message::Activated(Box::new(Launch::parse(&args))));
     let _ = komble::model::plugins::update(&mut a, Msg::Listed(Ok(plugins_demo::state(None))));
     assert_eq!(a.plugins.sheet, Some(Sheet::Plugin("ewe.sysmon".into())));
+}
+
+#[test]
+fn the_rail_to_the_open_page_keeps_its_sheet() {
+    let (mut a, core) = (plugins_app(None), core());
+    send(&mut a, &core, Msg::Open("ewe.dock".into()));
+    let _ = a.update(&core, Message::Go(Page::Plugins));
+    assert_eq!(a.plugins.sheet, Some(Sheet::Plugin("ewe.dock".into())));
+    let _ = a.update(&core, Message::Go(Page::Settings));
+    let _ = a.update(&core, Message::Go(Page::Plugins));
+    assert_eq!(a.plugins.sheet, None, "a page opened anew starts over");
+    assert_eq!(last_call(&a), Some(&Call::List));
 }
 
 #[test]
