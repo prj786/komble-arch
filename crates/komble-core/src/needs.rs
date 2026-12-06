@@ -110,7 +110,6 @@ fn is_stremio_enhanced(id: &str) -> bool {
 
 /// What `id` (an AppImage id or a package name) still needs.
 /// `{"needs": [{id, title, detail, action, ok}]}` — empty for most apps.
-#[tauri::command]
 pub fn app_needs(id: String) -> Value {
     let mut needs = Vec::new();
     if is_stremio_enhanced(id.trim()) {
@@ -171,7 +170,6 @@ async fn fix_stremio_server_in(dir: &Path) -> Result<Value, String> {
 }
 
 /// Fetch what `app_needs` said is missing. `{"ok":true, …}` or an error string.
-#[tauri::command]
 pub async fn fix_app_need(need: String) -> Result<Value, String> {
     match need.as_str() {
         STREMIO_SERVER_ID => fix_stremio_server().await,

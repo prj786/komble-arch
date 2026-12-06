@@ -2,9 +2,9 @@
 //! privileged helper, the build toolchain for AUR packages, and the GNOME
 //! AppIndicator extension for the tray.
 
+use crate::ctx::Ctx;
 use serde::Serialize;
 use std::path::Path;
-use tauri::{AppHandle, Manager};
 
 use crate::pacman;
 use crate::util::which;
@@ -34,11 +34,11 @@ fn has_fuse2() -> bool {
         .any(|p| Path::new(p).exists())
 }
 
-fn appindicator_extension_present(app: &AppHandle) -> bool {
+fn appindicator_extension_present(app: &Ctx) -> bool {
     let mut dirs = vec![std::path::PathBuf::from(
         "/usr/share/gnome-shell/extensions",
     )];
-    if let Ok(home) = app.path().home_dir() {
+    if let Ok(home) = app.home() {
         dirs.push(home.join(".local/share/gnome-shell/extensions"));
     }
     dirs.iter().any(|dir| {
@@ -55,8 +55,7 @@ fn appindicator_extension_present(app: &AppHandle) -> bool {
     })
 }
 
-#[tauri::command]
-pub async fn system_check(app: AppHandle) -> Result<SystemInfo, String> {
+pub async fn system_check(app: Ctx) -> Result<SystemInfo, String> {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     let gnome = desktop.to_uppercase().contains("GNOME");
     Ok(SystemInfo {
@@ -73,7 +72,6 @@ pub async fn system_check(app: AppHandle) -> Result<SystemInfo, String> {
 }
 
 /// One package name on Arch, no t64 variant to fall back to.
-#[tauri::command]
 pub async fn install_fuse2() -> Result<String, String> {
     pacman::install_package_named("fuse2").await
 }
@@ -81,7 +79,6 @@ pub async fn install_fuse2() -> Result<String, String> {
 /// pacman-contrib provides `checkupdates` — without it the Updates view has no
 /// safe way to list repo updates (see pacman::upgradable_inner), so the system
 /// section sits silently empty. Offered as a one-click fix from that view.
-#[tauri::command]
 pub async fn install_pacman_contrib() -> Result<String, String> {
     pacman::install_package_named("pacman-contrib").await
 }

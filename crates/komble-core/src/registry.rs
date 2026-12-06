@@ -1,13 +1,11 @@
-//! Persistent registries (tauri-plugin-store):
+//! Persistent registries (the stores tauri-plugin-store kept; store.rs reads
+//! and writes them in the same format):
 //! - registry.json / "appimages": installed AppImages keyed by id
 //! - packages.json / "packages": pacman/AUR packages installed through Komble,
 //!   keyed by package name
 
+use crate::ctx::Ctx;
 use serde_json::{Map, Value};
-use tauri::AppHandle;
-use tauri_plugin_store::StoreExt;
-
-use crate::util::estr;
 
 const APPIMAGES: (&str, &str) = ("registry.json", "appimages");
 const PKGS: (&str, &str) = ("packages.json", "packages");
@@ -29,22 +27,14 @@ pub(crate) fn classify_source(source: &str) -> &'static str {
     }
 }
 
-fn read_map(app: &AppHandle, (file, key): (&str, &str)) -> Result<Map<String, Value>, String> {
-    let store = app.store(file).map_err(estr)?;
-    Ok(store
-        .get(key)
+fn read_map(app: &Ctx, (file, key): (&str, &str)) -> Result<Map<String, Value>, String> {
+    Ok(crate::store::get(app, file, key)
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default())
 }
 
-fn write_map(
-    app: &AppHandle,
-    (file, key): (&str, &str),
-    map: Map<String, Value>,
-) -> Result<(), String> {
-    let store = app.store(file).map_err(estr)?;
-    store.set(key, Value::Object(map));
-    store.save().map_err(estr)?;
+fn write_map(app: &Ctx, (file, key): (&str, &str), map: Map<String, Value>) -> Result<(), String> {
+    crate::store::set(app, file, key, Value::Object(map))?;
     mirror_manifest(app);
     Ok(())
 }
@@ -62,7 +52,7 @@ fn write_map(
 /// Written synchronously: an install returns only after the file carries it,
 /// so `ewe-conf get apps.installed` right after the action shows it (the old
 /// fire-and-forget thread raced exactly that check).
-pub(crate) fn mirror_manifest(app: &AppHandle) {
+pub fn mirror_manifest(app: &Ctx) {
     let Some(bin) = manifest_bin() else { return };
     // A manifest that could not be read is not an empty one. Writing the
     // union with "nothing" would drop every app this machine has not
@@ -77,7 +67,7 @@ pub(crate) fn mirror_manifest(app: &AppHandle) {
 /// The manifest as Komble would write it now: local registry entries
 /// (sources normalised to repo | aur | first-party, paths moved to `file`)
 /// unioned with the file's foreign entries. Pure — nothing is written.
-pub(crate) fn build_manifest(app: &AppHandle) -> Value {
+pub(crate) fn build_manifest(app: &Ctx) -> Value {
     let existing = manifest_bin()
         .and_then(|bin| read_manifest(&bin))
         .unwrap_or_default();
@@ -113,7 +103,7 @@ fn appimage_entry(v: &Value) -> Value {
     e
 }
 
-fn manifest_from(app: &AppHandle, existing: &Map<String, Value>) -> Value {
+fn manifest_from(app: &Ctx, existing: &Map<String, Value>) -> Value {
     let ai: Vec<Value> = read_map(app, APPIMAGES)
         .unwrap_or_default()
         .values()
@@ -234,37 +224,37 @@ pub(crate) fn manifest_forget(kind: &str, name: &str) {
     write_manifest(&bin, Value::Object(m).to_string());
 }
 
-pub fn appimages(app: &AppHandle) -> Result<Vec<Value>, String> {
+pub fn appimages(app: &Ctx) -> Result<Vec<Value>, String> {
     Ok(read_map(app, APPIMAGES)?.values().cloned().collect())
 }
 
-pub fn get_appimage(app: &AppHandle, id: &str) -> Result<Option<Value>, String> {
+pub fn get_appimage(app: &Ctx, id: &str) -> Result<Option<Value>, String> {
     Ok(read_map(app, APPIMAGES)?.get(id).cloned())
 }
 
-pub fn upsert_appimage(app: &AppHandle, id: &str, entry: Value) -> Result<(), String> {
+pub fn upsert_appimage(app: &Ctx, id: &str, entry: Value) -> Result<(), String> {
     let mut m = read_map(app, APPIMAGES)?;
     m.insert(id.to_string(), entry);
     write_map(app, APPIMAGES, m)
 }
 
-pub fn remove_appimage(app: &AppHandle, id: &str) -> Result<(), String> {
+pub fn remove_appimage(app: &Ctx, id: &str) -> Result<(), String> {
     let mut m = read_map(app, APPIMAGES)?;
     m.remove(id);
     write_map(app, APPIMAGES, m)
 }
 
-pub fn packages(app: &AppHandle) -> Result<Vec<Value>, String> {
+pub fn packages(app: &Ctx) -> Result<Vec<Value>, String> {
     Ok(read_map(app, PKGS)?.values().cloned().collect())
 }
 
-pub fn upsert_package(app: &AppHandle, package: &str, entry: Value) -> Result<(), String> {
+pub fn upsert_package(app: &Ctx, package: &str, entry: Value) -> Result<(), String> {
     let mut m = read_map(app, PKGS)?;
     m.insert(package.to_string(), entry);
     write_map(app, PKGS, m)
 }
 
-pub fn remove_package(app: &AppHandle, package: &str) -> Result<(), String> {
+pub fn remove_package(app: &Ctx, package: &str) -> Result<(), String> {
     let mut m = read_map(app, PKGS)?;
     m.remove(package);
     write_map(app, PKGS, m)

@@ -1,18 +1,12 @@
-mod appimage;
-mod catalog;
+mod commands;
 mod crash;
-mod de;
-mod eep;
-mod first_party;
-mod needs;
-mod notify;
-mod pacman;
-mod picks;
-mod plugins;
 mod pointer;
-mod registry;
-mod system;
-mod util;
+
+// The back end is `komble-core` (crates/komble-core): no UI toolkit in it, so
+// the libewe app (app/) builds on the same code. commands.rs wraps it for the
+// page.
+use komble_core::launch::{openable_path, route_from_args};
+use komble_core::{appimage, eep, notify, pacman, registry, util, Ctx};
 
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent,
@@ -37,103 +31,9 @@ fn stash(slot: &std::sync::Mutex<Option<String>>, v: String) {
     }
 }
 
-fn route_arg(arg: &str) -> Option<String> {
-    match arg {
-        "--updates" => Some("updates".into()),
-        "--settings" => Some("settings".into()),
-        // `komble --addons` from the shell (Shell.openStore("addons"), the
-        // Welcome screen) and ewe-settings; the catalog is the top of Plugins
-        // (`--addons` stays: installed binaries call it — Rule 4)
-        "--addons" | "--plugins" => Some("plugins".into()),
-        // `komble --search=pdf` — the desktop's gnome-software stand-in sends
-        // GTK's "Find New Applications" here with the file/link type as words
-        _ => arg
-            .strip_prefix("--search=")
-            .map(|q| format!("search:{}", q.trim()))
-            .or_else(|| arg.strip_prefix("--options=").and_then(options_route)),
-    }
-}
-
-/// `komble --options=ewe.dock` — Plugins with that plugin's sheet
-/// open (ewe-settings' "Dock options", the shell). The id is checked here:
-/// it travels into the webview as a route.
-fn options_route(id: &str) -> Option<String> {
-    let id = id.trim();
-    let ok = !id.is_empty()
-        && id.len() <= 64
-        && id
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
-    ok.then(|| format!("options:{id}"))
-}
-
-/// `--search=q` or `--search q`, `--options=id` or `--options id` from an
-/// argv (the first route wins).
-fn route_from_args<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
-    let v: Vec<String> = args.into_iter().collect();
-    let mut i = 0;
-    while i < v.len() {
-        if v[i] == "--search" && i + 1 < v.len() {
-            return Some(format!("search:{}", v[i + 1].trim()));
-        }
-        if v[i] == "--options" && i + 1 < v.len() {
-            if let Some(r) = options_route(&v[i + 1]) {
-                return Some(r);
-            }
-        }
-        if let Some(r) = route_arg(&v[i]) {
-            return Some(r);
-        }
-        i += 1;
-    }
-    None
-}
-
 #[tauri::command]
 fn take_pending_route() -> Option<String> {
     PENDING_ROUTE.lock().ok().and_then(|mut g| g.take())
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-/// Some launchers hand over `file:///path/with%20spaces` rather than a path.
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let (Some(h), Some(l)) = (hex_val(b[i + 1]), hex_val(b[i + 2])) {
-                out.push(h << 4 | l);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// An argv entry we know how to install: an .AppImage or a pacman package file.
-fn openable_path(arg: &str) -> Option<String> {
-    let p = match arg.strip_prefix("file://") {
-        Some(rest) => percent_decode(rest),
-        None => arg.to_string(),
-    };
-    let low = p.to_lowercase();
-    if low.ends_with(".appimage") || low.contains(".pkg.tar") {
-        Some(p)
-    } else {
-        None
-    }
 }
 
 #[tauri::command]
@@ -243,12 +143,13 @@ async fn check_self_update(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 async fn background_update_loop(app: AppHandle) {
+    let ctx = app.state::<Ctx>().inner().clone();
     // RFC-002: publish the installed-apps manifest into ewe.conf at startup
     // too — a machine that never installs anything still describes itself.
-    registry::mirror_manifest(&app);
+    registry::mirror_manifest(&ctx);
     // Installs from before extracted run dirs existed get one now, in the
     // background; a no-op once every entry is up to date.
-    appimage::ensure_run_dirs(app.clone());
+    appimage::ensure_run_dirs(ctx.clone());
     // First check a few minutes after launch, then every 6 hours.
     tokio::time::sleep(std::time::Duration::from_secs(300)).await;
     let mut last: i64 = -1;
@@ -259,7 +160,7 @@ async fn background_update_loop(app: AppHandle) {
                 count += list.len();
             }
             let token = setting_string(&app, "githubToken");
-            if let Ok(res) = appimage::check_updates_inner(&app, token).await {
+            if let Ok(res) = appimage::check_updates_inner(&ctx, token).await {
                 count += res.updates.len();
             }
             // eep apps: the cheap count (no Nix call), 0 without eep
@@ -323,6 +224,14 @@ pub fn run() {
 
     let app = builder
         .setup(|app| {
+            // The back end's folders (Tauri's app cache and data dirs, where
+            // the stores always lived) and its events, forwarded to the page.
+            let emitter = app.handle().clone();
+            app.manage(Ctx::system(std::sync::Arc::new(
+                move |name: &str, payload| {
+                    let _ = emitter.emit(name, payload);
+                },
+            )));
             // No tray icon — the DE bar's always-on indicator IS the tray
             // (font-icon states + update count, live even before first launch).
             let handle = app.handle().clone();
@@ -332,85 +241,85 @@ pub fn run() {
         })
         .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
-            catalog::fetch_catalog,
-            catalog::resolve_release,
-            catalog::resolve_am_app,
-            needs::app_needs,
-            needs::fix_app_need,
-            appimage::install_appimage,
-            appimage::remove_appimage,
-            appimage::list_appimages,
-            appimage::check_appimage_updates,
-            appimage::update_appimage,
-            appimage::appimage_file_info,
-            appimage::install_local_appimage,
+            commands::fetch_catalog,
+            commands::resolve_release,
+            commands::resolve_am_app,
+            commands::app_needs,
+            commands::fix_app_need,
+            commands::install_appimage,
+            commands::remove_appimage,
+            commands::list_appimages,
+            commands::check_appimage_updates,
+            commands::update_appimage,
+            commands::appimage_file_info,
+            commands::install_local_appimage,
             // eep apps (the `eep` CLI, when it is on PATH)
-            eep::eep_available,
-            eep::eep_list,
-            eep::eep_apps,
-            eep::eep_start,
-            eep::eep_install,
-            eep::eep_remove,
-            eep::eep_update,
-            eep::eep_updates,
-            eep::eep_doctor,
+            commands::eep_available,
+            commands::eep_list,
+            commands::eep_apps,
+            commands::eep_start,
+            commands::eep_install,
+            commands::eep_remove,
+            commands::eep_update,
+            commands::eep_updates,
+            commands::eep_doctor,
             // repositories
-            pacman::browse_packages,
-            pacman::package_repos,
-            pacman::package_info,
-            pacman::install_package,
-            pacman::install_packages,
-            pacman::remove_package,
-            pacman::list_tracked_packages,
-            pacman::installed_package_names,
-            pacman::package_file_info,
-            pacman::install_package_file,
+            commands::browse_packages,
+            commands::package_repos,
+            commands::package_info,
+            commands::install_package,
+            commands::install_packages,
+            commands::remove_package,
+            commands::list_tracked_packages,
+            commands::installed_package_names,
+            commands::package_file_info,
+            commands::install_package_file,
             // updates — note there is no per-REPO-package upgrade command on
             // purpose; partial upgrades are unsupported on Arch (see pacman.rs).
             // aur_upgrade rebuilds foreign packages, which -Syu never touches.
-            pacman::list_upgradable,
-            pacman::system_upgrade,
-            pacman::system_upgrade_accept_removals,
-            pacman::restart_state,
-            pacman::restart_action,
-            pacman::aur_upgrade,
-            pacman::refresh_lists,
+            commands::list_upgradable,
+            commands::system_upgrade,
+            commands::system_upgrade_accept_removals,
+            commands::restart_state,
+            commands::restart_action,
+            commands::aur_upgrade,
+            commands::refresh_lists,
             // first-party ewe apps + the desktop itself
-            first_party::first_party_status,
-            first_party::first_party_installed,
-            de::app_manifest,
-            de::manifest_dump,
+            commands::first_party_status,
+            commands::first_party_installed,
+            commands::app_manifest,
+            commands::manifest_dump,
             // apps picked in the ewe installer (ewe-os 0.17)
-            picks::install_picks,
-            picks::install_picks_dismiss,
-            first_party::install_first_party,
-            first_party::ewe_status,
-            first_party::ewe_update,
-            first_party::ewe_update_terminal,
+            commands::install_picks,
+            commands::install_picks_dismiss,
+            commands::install_first_party,
+            commands::ewe_status,
+            commands::ewe_update,
+            commands::ewe_update_terminal,
             // AUR
-            pacman::aur_search,
-            pacman::aur_pkgbuild,
-            pacman::aur_srcinfo,
-            pacman::aur_install,
-            system::system_check,
-            de::de_prefs,
-            de::theme_tokens,
-            de::poke_shell_updates,
+            commands::aur_search,
+            commands::aur_pkgbuild,
+            commands::aur_srcinfo,
+            commands::aur_install,
+            commands::system_check,
+            commands::de_prefs,
+            commands::theme_tokens,
+            commands::poke_shell_updates,
             // shell plugins (ewe-plugin)
-            plugins::plugin_list,
-            plugins::plugin_install,
-            plugins::plugin_add,
-            plugins::plugin_set_enabled,
-            plugins::plugin_update,
-            plugins::plugin_remove,
-            plugins::plugin_restore,
-            plugins::plugin_create,
-            plugins::plugin_set,
-            plugins::plugin_place,
-            plugins::plugin_bar,
-            plugins::plugin_arrange,
-            system::install_fuse2,
-            system::install_pacman_contrib,
+            commands::plugin_list,
+            commands::plugin_install,
+            commands::plugin_add,
+            commands::plugin_set_enabled,
+            commands::plugin_update,
+            commands::plugin_remove,
+            commands::plugin_restore,
+            commands::plugin_create,
+            commands::plugin_set,
+            commands::plugin_place,
+            commands::plugin_bar,
+            commands::plugin_arrange,
+            commands::install_fuse2,
+            commands::install_pacman_contrib,
             take_pending_open,
             take_pending_route,
             check_self_update
@@ -445,45 +354,4 @@ pub fn run() {
             }
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn route(args: &[&str]) -> Option<String> {
-        route_from_args(args.iter().map(|s| s.to_string()))
-    }
-
-    #[test]
-    fn deep_links_route_to_their_pages() {
-        assert_eq!(route(&["--updates"]).as_deref(), Some("updates"));
-        assert_eq!(route(&["--settings"]).as_deref(), Some("settings"));
-        assert_eq!(route(&["--addons"]).as_deref(), Some("plugins"));
-        assert_eq!(route(&["--plugins"]).as_deref(), Some("plugins"));
-        assert_eq!(
-            route(&["--options=ewe.dock"]).as_deref(),
-            Some("options:ewe.dock")
-        );
-        assert_eq!(
-            route(&["--options", "acme.clock"]).as_deref(),
-            Some("options:acme.clock")
-        );
-        assert_eq!(route(&["--options=Bad Id;rm"]), None);
-    }
-
-    #[test]
-    fn search_takes_both_spellings() {
-        assert_eq!(
-            route(&["--search=pdf viewer"]).as_deref(),
-            Some("search:pdf viewer")
-        );
-        assert_eq!(route(&["--search", " pdf "]).as_deref(), Some("search:pdf"));
-    }
-
-    #[test]
-    fn unknown_args_route_nowhere() {
-        assert_eq!(route(&[]), None);
-        assert_eq!(route(&["/home/me/x.AppImage", "--verbose"]), None);
-    }
 }

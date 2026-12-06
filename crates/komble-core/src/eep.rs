@@ -15,6 +15,7 @@
 //! An app of eep's catalog that Komble finds elsewhere — a repository
 //! package, an AppImage — goes through eep as well, so Komble and `eep`
 //! leave the machine the same way ([`Knows`]).
+use crate::ctx::Ctx;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -23,7 +24,6 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
-use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -152,8 +152,8 @@ impl Fetching {
 /// `install-progress` for one app of a running command — the same event
 /// the AppImage downloads send, under the key its card has: `eep:<id>`
 /// for an eep app, `pkg:<name>` or an AppImage's id for one found there.
-fn emit(app: &AppHandle, key: &str, phase: &str, done: u64, total: u64) {
-    let _ = app.emit(
+fn emit(app: &Ctx, key: &str, phase: &str, done: u64, total: u64) {
+    app.emit(
         "install-progress",
         json!({ "id": key, "phase": phase, "downloaded": done, "total": total }),
     );
@@ -211,7 +211,7 @@ async fn watch_activity<F: Fn(&Value) + Send + 'static>(file: PathBuf, on_change
 /// (`ids[i]`) under its card's key (`keys[i]`): eep's activity file, or Nix's
 /// fetch lines from an eep that has none.
 async fn run_watched(
-    app: &AppHandle,
+    app: &Ctx,
     ids: &[String],
     keys: &[String],
     args: &[&str],
@@ -286,7 +286,7 @@ const NOT_HERE: &str = "eep is not installed on this machine";
 
 /// install / update / remove of eep's own apps (eep asks for the password
 /// when it needs one), each shown under `eep:<id>`.
-async fn change(app: &AppHandle, verb: &str, ids: Vec<String>) -> Result<Value, String> {
+async fn change(app: &Ctx, verb: &str, ids: Vec<String>) -> Result<Value, String> {
     let keys: Vec<String> = ids.iter().map(|id| format!("eep:{id}")).collect();
     change_as(app, verb, &ids, &keys)
         .await
@@ -297,7 +297,7 @@ async fn change(app: &AppHandle, verb: &str, ids: Vec<String>) -> Result<Value, 
 /// closing the window mid-download lets it finish (lib.rs). `done` always
 /// follows, so a card never stays "Installing…" after a failure.
 async fn change_as(
-    app: &AppHandle,
+    app: &Ctx,
     verb: &str,
     ids: &[String],
     keys: &[String],
@@ -517,25 +517,25 @@ pub(crate) fn behind(n: u64) -> String {
 
 /// `eep install` for apps found elsewhere, each under its card's key.
 pub(crate) async fn install_for(
-    app: &AppHandle,
+    app: &Ctx,
     ids: &[String],
     keys: &[String],
 ) -> Result<Value, String> {
     let r = change_as(app, "install", ids, keys).await;
-    let _ = app.emit("eep-changed", ());
+    app.emit("eep-changed", ());
     r
 }
 
 /// `eep remove` for an app found elsewhere, under its card's key.
-pub(crate) async fn remove_for(app: &AppHandle, id: &str, key: &str) -> Result<Value, String> {
+pub(crate) async fn remove_for(app: &Ctx, id: &str, key: &str) -> Result<Value, String> {
     let r = change_as(app, "remove", &[id.to_string()], &[key.to_string()]).await;
-    let _ = app.emit("eep-changed", ());
+    app.emit("eep-changed", ());
     r
 }
 
 /// `eep add <file>`: an .AppImage becomes an app in /Applications, and eep
 /// takes the file.
-pub(crate) async fn add_file(app: &AppHandle, file: &Path, key: &str) -> Result<Value, String> {
+pub(crate) async fn add_file(app: &Ctx, file: &Path, key: &str) -> Result<Value, String> {
     if !present() {
         return Err(NOT_HERE.into());
     }
@@ -547,7 +547,7 @@ pub(crate) async fn add_file(app: &AppHandle, file: &Path, key: &str) -> Result<
     emit(app, key, "integrating", 0, 0);
     let r = run(&["add", path]).await;
     emit(app, key, "done", 0, 0);
-    let _ = app.emit("eep-changed", ());
+    app.emit("eep-changed", ());
     r
 }
 
@@ -1077,7 +1077,6 @@ fn doctor_of(v: &Value) -> Value {
 /// server for a newer list first (`eep index update`: a conditional GET).
 /// Never an Err while eep is here — a failure travels as `error`, so the
 /// UI can tell "no eep" (`available: false`) from "eep could not answer".
-#[tauri::command]
 pub async fn eep_available(refresh: bool) -> Value {
     if !present() {
         return json!({ "available": false });
@@ -1099,7 +1098,6 @@ pub async fn eep_available(refresh: bool) -> Value {
 }
 
 /// The installed eep apps — their cards, read locally (no index, no network).
-#[tauri::command]
 pub async fn eep_list() -> Result<Vec<EepInstalled>, String> {
     if !present() {
         return Ok(Vec::new());
@@ -1111,7 +1109,6 @@ pub async fn eep_list() -> Result<Vec<EepInstalled>, String> {
 /// computer, each with its card's icon: the Installed page. Read locally
 /// (one `eep list --all`, the cards, two pacman queries). Empty without eep
 /// (the page shows its lists instead); an Err when eep could not answer.
-#[tauri::command]
 pub async fn eep_apps() -> Result<Vec<EepCard>, String> {
     let cards = read_cards(present().then_some(&[BIN][..])).await?;
     Ok(with_origins(cards).await)
@@ -1120,7 +1117,6 @@ pub async fn eep_apps() -> Result<Vec<EepCard>, String> {
 /// Start an installed app: `eep run <id>`, what its launcher entry runs —
 /// eep's own, or one it found (`sys-…`). Ok once it started (or after a
 /// moment's silence); eep's own words when it could not.
-#[tauri::command]
 pub async fn eep_start(id: String) -> Result<(), String> {
     if !present() {
         return Err(NOT_HERE.into());
@@ -1129,26 +1125,22 @@ pub async fn eep_start(id: String) -> Result<(), String> {
     start_as(&[BIN], &id, Duration::from_millis(1500)).await
 }
 
-#[tauri::command]
-pub async fn eep_install(app: AppHandle, ids: Vec<String>) -> Result<Value, String> {
+pub async fn eep_install(app: Ctx, ids: Vec<String>) -> Result<Value, String> {
     change(&app, "install", ids).await
 }
 
-#[tauri::command]
-pub async fn eep_remove(app: AppHandle, ids: Vec<String>) -> Result<Value, String> {
+pub async fn eep_remove(app: Ctx, ids: Vec<String>) -> Result<Value, String> {
     change(&app, "remove", ids).await
 }
 
 /// Update these apps; none named = every app with an update.
-#[tauri::command]
-pub async fn eep_update(app: AppHandle, ids: Vec<String>) -> Result<Value, String> {
+pub async fn eep_update(app: Ctx, ids: Vec<String>) -> Result<Value, String> {
     change(&app, "update", ids).await
 }
 
 /// Pending updates. `count`: only the number (`--count`, no Nix call — the
 /// sidebar badge). `refresh`: a newer app list first; a failure there is a
 /// `warning`, and the updates of the list eep already has still come back.
-#[tauri::command]
 pub async fn eep_updates(count: bool, refresh: bool) -> Result<Value, String> {
     if !present() {
         return Ok(json!({ "available": false, "count": 0, "updates": [] }));
@@ -1169,7 +1161,6 @@ pub async fn eep_updates(count: bool, refresh: bool) -> Result<Value, String> {
 }
 
 /// Is eep set up here (Settings › System)?
-#[tauri::command]
 pub async fn eep_doctor() -> Result<Value, String> {
     if !present() {
         return Ok(json!({ "available": false }));

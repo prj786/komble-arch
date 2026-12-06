@@ -5,6 +5,7 @@
 //! push/pull and restore live in the shell and Settings; Komble only writes
 //! `apps.installed` after every install/removal and reads it back.
 
+use crate::ctx::Ctx;
 use std::path::PathBuf;
 use std::process::Stdio;
 
@@ -19,7 +20,6 @@ fn home() -> PathBuf {
 
 /// The DE's user-theme.json — accent + look + app colour scheme. Missing file
 /// (Komble outside ewe) → null; the frontend keeps its defaults.
-#[tauri::command]
 pub async fn de_prefs() -> Result<Value, String> {
     let p = home().join(".config/quickshell/user-theme.json");
     let text = match std::fs::read_to_string(&p) {
@@ -160,19 +160,18 @@ pub fn poke_working(on: bool) {
     // main thread with no reactor, where tokio::spawn PANICS — and with
     // panic=abort that killed the whole app the moment the Updates view
     // poked the shell (SIGABRT, 2026-09-01).
-    tauri::async_runtime::spawn(poke_working_now(on));
+    crate::rt::spawn(poke_working_now(on));
 }
 
 /// Frontend-triggered poke: the Updates view fires this after its own count
 /// lands, so the bar re-probes at the same moment and the two numbers move
 /// together instead of up to an hour apart.
-#[tauri::command]
 pub fn poke_shell_updates() {
     poke_updates();
 }
 
 pub fn poke_updates() {
-    tauri::async_runtime::spawn(async {
+    crate::rt::spawn(async {
         let mut args: Vec<String> = vec!["ipc".into()];
         if let Some(pid) = shell_pid().await {
             args.push("--pid".into());
@@ -213,7 +212,6 @@ fn ewe_conf_bin() -> Option<std::path::PathBuf> {
 /// in ewe. tokens.css is compiled in as the fallback; this is what lets an
 /// edit to the conf recolour the app WITHOUT rebuilding it. The generator is
 /// reused rather than reimplemented, so the mapping lives in one place.
-#[tauri::command]
 pub async fn theme_tokens(theme: String) -> Result<serde_json::Value, String> {
     if theme.is_empty()
         || theme.len() > 64
@@ -234,8 +232,7 @@ pub async fn theme_tokens(theme: String) -> Result<serde_json::Value, String> {
     serde_json::from_slice(&out.stdout).map_err(|_| "ewe-theme: unreadable reply".to_string())
 }
 
-#[tauri::command]
-pub async fn app_manifest(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+pub async fn app_manifest(app: Ctx) -> Result<serde_json::Value, String> {
     let Some(bin) = ewe_conf_bin() else {
         return Ok(serde_json::json!({"available": false, "reason": "no-ewe-conf"}));
     };
@@ -359,8 +356,7 @@ async fn repo_knows(name: &str) -> bool {
 /// What Komble would write into `apps.installed` right now — the registry
 /// stores unioned with the file's foreign entries. A support/debug window
 /// into the mirror, never written by this call.
-#[tauri::command]
-pub fn manifest_dump(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+pub fn manifest_dump(app: Ctx) -> Result<serde_json::Value, String> {
     Ok(crate::registry::build_manifest(&app))
 }
 

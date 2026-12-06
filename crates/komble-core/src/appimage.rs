@@ -9,13 +9,13 @@
 //! portability use it); the tree is a cache that is rebuilt whenever the file
 //! changes (see `ensure_run_dirs`).
 
+use crate::ctx::Ctx;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::AsyncWriteExt;
 
 use crate::catalog;
@@ -64,11 +64,11 @@ pub struct UpdatesResult {
 
 // ---------- paths ----------
 
-fn home(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path().home_dir().map_err(estr)
+fn home(app: &Ctx) -> Result<PathBuf, String> {
+    app.home().map_err(estr)
 }
 
-fn install_dir(app: &AppHandle, over: Option<String>) -> Result<PathBuf, String> {
+fn install_dir(app: &Ctx, over: Option<String>) -> Result<PathBuf, String> {
     match over.filter(|s| !s.trim().is_empty()) {
         Some(d) => Ok(PathBuf::from(d)),
         None => Ok(home(app)?.join(".local/share/appimages")),
@@ -76,7 +76,7 @@ fn install_dir(app: &AppHandle, over: Option<String>) -> Result<PathBuf, String>
 }
 
 /// Where the desktop entry and icons go. A plain struct so the filesystem
-/// part of integration can run (and be tested) without an AppHandle.
+/// part of integration can run (and be tested) without an Ctx.
 #[derive(Clone, Debug)]
 pub(crate) struct Dirs {
     pub applications: PathBuf,
@@ -94,7 +94,7 @@ impl Dirs {
     }
 }
 
-fn dirs(app: &AppHandle) -> Result<Dirs, String> {
+fn dirs(app: &Ctx) -> Result<Dirs, String> {
     let h = home(app)?;
     Ok(Dirs {
         applications: h.join(".local/share/applications"),
@@ -144,15 +144,15 @@ pub(crate) fn file_stamp(appimage_path: &Path) -> Option<String> {
 
 // ---------- progress ----------
 
-fn emit_progress(app: &AppHandle, id: &str, phase: &str, downloaded: u64, total: u64) {
-    let _ = app.emit(
+fn emit_progress(app: &Ctx, id: &str, phase: &str, downloaded: u64, total: u64) {
+    app.emit(
         "install-progress",
         json!({ "id": id, "phase": phase, "downloaded": downloaded, "total": total }),
     );
 }
 
 pub async fn download_with_progress(
-    app: &AppHandle,
+    app: &Ctx,
     id: &str,
     url: &str,
     dest: &Path,
@@ -525,7 +525,7 @@ pub(crate) struct Integrated {
 /// the run target, and produce a desktop entry + icon under ~/.local/share.
 /// Falls back to an entry that runs the .AppImage when the tree is unusable.
 async fn integrate(
-    app: &AppHandle,
+    app: &Ctx,
     id: &str,
     name: &str,
     version: &str,
@@ -643,7 +643,7 @@ fn id_of(entry: &Value) -> &str {
 
 // ---------- install / remove / list ----------
 
-pub async fn install_inner(app: &AppHandle, req: InstallRequest) -> Result<Value, String> {
+pub async fn install_inner(app: &Ctx, req: InstallRequest) -> Result<Value, String> {
     let _working = crate::util::Working::begin();
     let id = slug(&req.id);
     let version = req.version.clone().unwrap_or_else(|| "latest".into());
@@ -695,8 +695,7 @@ pub async fn install_inner(app: &AppHandle, req: InstallRequest) -> Result<Value
 /// app of the same id when eep's catalog offers it, else this download
 /// through `eep add`. Otherwise Komble's own integration, as before. The id
 /// is the card's own, as the UI matches it (stores.js `eepTwins`).
-#[tauri::command]
-pub async fn install_appimage(app: AppHandle, req: InstallRequest) -> Result<Value, String> {
+pub async fn install_appimage(app: Ctx, req: InstallRequest) -> Result<Value, String> {
     let id = req.id.clone();
     let wanted = Wanted::AppImage(&id);
     match eep::Knows::for_install(&[wanted])
@@ -711,7 +710,7 @@ pub async fn install_appimage(app: AppHandle, req: InstallRequest) -> Result<Val
 }
 
 /// Download into Komble's cache, then `eep add` (which takes the file).
-async fn add_download(app: &AppHandle, req: InstallRequest, id: &str) -> Result<Value, String> {
+async fn add_download(app: &Ctx, req: InstallRequest, id: &str) -> Result<Value, String> {
     let _working = crate::util::Working::begin();
     let dir = catalog::cache_dir(app)?.join("eep-add");
     fs::create_dir_all(&dir).map_err(estr)?;
@@ -736,8 +735,7 @@ async fn add_download(app: &AppHandle, req: InstallRequest, id: &str) -> Result<
     r
 }
 
-#[tauri::command]
-pub async fn remove_appimage(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn remove_appimage(app: Ctx, id: String) -> Result<(), String> {
     let Some(entry) = registry::get_appimage(&app, &id)? else {
         // not one Komble installed: eep's, when eep installed it
         return match eep::Knows::installed()
@@ -775,8 +773,7 @@ pub async fn remove_appimage(app: AppHandle, id: String) -> Result<(), String> {
     r
 }
 
-#[tauri::command]
-pub async fn list_appimages(app: AppHandle) -> Result<Vec<Value>, String> {
+pub async fn list_appimages(app: Ctx) -> Result<Vec<Value>, String> {
     // Opening the list is a good moment to catch a tree that went stale (an
     // app that replaced its own .AppImage) — cheap when nothing changed.
     spawn_ensure_run_dirs(app.clone());
@@ -804,14 +801,14 @@ pub(crate) fn needs_run_dir(
 
 static ENSURING: AtomicBool = AtomicBool::new(false);
 
-fn spawn_ensure_run_dirs(app: AppHandle) {
+fn spawn_ensure_run_dirs(app: Ctx) {
     if ENSURING
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
         return;
     }
-    tauri::async_runtime::spawn(async move {
+    crate::rt::spawn(async move {
         ensure_run_dirs_inner(&app).await;
         ENSURING.store(false, Ordering::SeqCst);
     });
@@ -823,11 +820,11 @@ fn spawn_ensure_run_dirs(app: AppHandle) {
 /// re-integrated with the same code an install uses, and the registry and
 /// desktop entry are rewritten only after a successful extract. Idempotent:
 /// a second pass over an up-to-date registry does no work.
-pub fn ensure_run_dirs(app: AppHandle) {
+pub fn ensure_run_dirs(app: Ctx) {
     spawn_ensure_run_dirs(app);
 }
 
-async fn ensure_run_dirs_inner(app: &AppHandle) {
+async fn ensure_run_dirs_inner(app: &Ctx) {
     let Ok(entries) = registry::appimages(app) else {
         return;
     };
@@ -953,7 +950,6 @@ fn parse_appimage_name(stem: &str) -> (String, String) {
     )
 }
 
-#[tauri::command]
 pub async fn appimage_file_info(path: String) -> Result<Value, String> {
     let p = validate_appimage_path(&path)?;
     let size = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
@@ -976,9 +972,8 @@ async fn local_way() -> Way {
         .install_way(&Wanted::File)
 }
 
-#[tauri::command]
 pub async fn install_local_appimage(
-    app: AppHandle,
+    app: Ctx,
     path: String,
     name: String,
     version: Option<String>,
@@ -1033,7 +1028,7 @@ pub async fn install_local_appimage(
 // ---------- updates ----------
 
 pub async fn check_updates_inner(
-    app: &AppHandle,
+    app: &Ctx,
     token: Option<String>,
 ) -> Result<UpdatesResult, String> {
     let mut updates = Vec::new();
@@ -1075,9 +1070,8 @@ pub async fn check_updates_inner(
     Ok(UpdatesResult { updates, errors })
 }
 
-#[tauri::command]
 pub async fn check_appimage_updates(
-    app: AppHandle,
+    app: Ctx,
     token: Option<String>,
 ) -> Result<UpdatesResult, String> {
     check_updates_inner(&app, token).await
@@ -1085,12 +1079,7 @@ pub async fn check_appimage_updates(
 
 /// Download the newest release into the same directory and swap the tree in;
 /// `install_inner` deletes the previous version's file and run dir.
-#[tauri::command]
-pub async fn update_appimage(
-    app: AppHandle,
-    id: String,
-    token: Option<String>,
-) -> Result<Value, String> {
+pub async fn update_appimage(app: Ctx, id: String, token: Option<String>) -> Result<Value, String> {
     let entry = registry::get_appimage(&app, &id)?
         .ok_or_else(|| "Not found in the Komble registry.".to_string())?;
     let _working = crate::util::Working::begin();

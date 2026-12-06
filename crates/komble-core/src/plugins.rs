@@ -50,7 +50,6 @@ fn check_id(id: &str) -> Result<(), String> {
 /// add-on the ewe payload ships, normalised — see [`Addon`]) and `removed`
 /// (bundled ids the person removed; they stay in `available`, uninstalled).
 /// An older ewe has neither key, and the UI hides the catalog.
-#[tauri::command]
 pub async fn plugin_list() -> Result<Value, String> {
     let s = run(&["list", "--json"]).await?;
     let v: Value =
@@ -203,7 +202,6 @@ fn result_value(out: &str) -> Result<Value, String> {
 /// as every other repo install (one polkit prompt) — the catalog decides what
 /// is missing, never the webview. Nothing is recorded in the apps manifest:
 /// an add-on's dependencies are not apps the person chose.
-#[tauri::command]
 pub async fn plugin_install(id: String) -> Result<Value, String> {
     check_id(&id)?;
     let list = plugin_list().await?;
@@ -226,7 +224,6 @@ pub async fn plugin_install(id: String) -> Result<Value, String> {
 
 /// Clone from a git URL. The UI never installs a local directory — that is a
 /// developer's path and belongs to the terminal.
-#[tauri::command]
 pub async fn plugin_add(url: String, enable: bool) -> Result<String, String> {
     let u = url.trim();
     if !(u.starts_with("https://") || u.starts_with("ssh://") || u.starts_with("git@"))
@@ -241,13 +238,11 @@ pub async fn plugin_add(url: String, enable: bool) -> Result<String, String> {
     run(&args).await
 }
 
-#[tauri::command]
 pub async fn plugin_set_enabled(id: String, on: bool) -> Result<String, String> {
     check_id(&id)?;
     run(&[if on { "enable" } else { "disable" }, &id]).await
 }
 
-#[tauri::command]
 pub async fn plugin_update(id: Option<String>) -> Result<String, String> {
     match id {
         Some(id) => {
@@ -258,7 +253,6 @@ pub async fn plugin_update(id: Option<String>) -> Result<String, String> {
     }
 }
 
-#[tauri::command]
 pub async fn plugin_remove(id: String) -> Result<String, String> {
     check_id(&id)?;
     run(&["remove", &id, "--yes"]).await
@@ -266,14 +260,12 @@ pub async fn plugin_remove(id: String) -> Result<String, String> {
 
 /// Fetch every plugin the file knows that is not installed here — the
 /// plugin half of "For you". Never automatic: the UI asks first.
-#[tauri::command]
 pub async fn plugin_restore() -> Result<String, String> {
     run(&["restore", "--yes"]).await
 }
 
 /// `ewe-plugin create`: a new plugin repository (manifest, one working QML
 /// per kind, README, licence, git init) in `dir`. The UI's "New plugin…".
-#[tauri::command]
 pub async fn plugin_create(
     id: String,
     name: String,
@@ -320,7 +312,6 @@ pub async fn plugin_create(
 
 /// A declared setting's value (typed by the plugin's manifest; ewe-plugin
 /// refuses anything that does not fit). Live — the shell re-reads.
-#[tauri::command]
 pub async fn plugin_set(id: String, key: String, value: String) -> Result<String, String> {
     check_id(&id)?;
     if key.is_empty()
@@ -391,7 +382,6 @@ fn place_args(
 }
 
 /// A desktop widget: pin, pin level, lock, visibility, layer, reset. Live.
-#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn plugin_place(
     id: String,
@@ -409,10 +399,23 @@ pub async fn plugin_place(
 
 /// Show in bar: the plugin's bar widget and its glyph in the bar's Quick
 /// settings pill (`ewe-plugin bar <id> on|off` → desktop.bar.show). Live.
-#[tauri::command]
 pub async fn plugin_bar(id: String, on: bool) -> Result<String, String> {
     check_id(&id)?;
     run(&["bar", &id, &on_off(on)]).await
+}
+
+/// Arrange mode on the desktop (drag widgets, sticky, hide) — the shell's
+/// `widgets arrange` IPC verb, same as Super+Shift+W.
+pub async fn plugin_arrange() -> Result<(), String> {
+    let out = tokio::process::Command::new("qs")
+        .args(["ipc", "call", "widgets", "arrange"])
+        .output()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("the desktop shell did not answer — is ewe 0.20+ running?".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -535,19 +538,4 @@ mod tests {
             "not in the payload"
         );
     }
-}
-
-/// Arrange mode on the desktop (drag widgets, sticky, hide) — the shell's
-/// `widgets arrange` IPC verb, same as Super+Shift+W.
-#[tauri::command]
-pub async fn plugin_arrange() -> Result<(), String> {
-    let out = tokio::process::Command::new("qs")
-        .args(["ipc", "call", "widgets", "arrange"])
-        .output()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err("the desktop shell did not answer — is ewe 0.20+ running?".into());
-    }
-    Ok(())
 }

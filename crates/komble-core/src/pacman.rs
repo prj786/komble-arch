@@ -19,6 +19,7 @@
 //!    under pkexec like every other privileged action. It builds as the user and
 //!    only the final `pacman -U` is privileged.
 
+use crate::ctx::Ctx;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -28,7 +29,6 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
 use tokio::process::Command;
 
 use crate::eep::{self, Wanted, Way};
@@ -244,7 +244,6 @@ async fn installed_set() -> HashSet<String> {
 /// (Discover) mark what the machine already has without a query per card.
 /// Served from the same 60 s cache the package browser uses; an install or a
 /// removal through Komble invalidates it.
-#[tauri::command]
 pub async fn installed_package_names() -> Result<Vec<String>, String> {
     let mut names: Vec<String> = installed_set().await.into_iter().collect();
     names.sort_unstable();
@@ -382,7 +381,6 @@ async fn index() -> std::sync::Arc<Vec<Entry>> {
     built
 }
 
-#[tauri::command]
 pub async fn browse_packages(
     query: Option<String>,
     section: Option<String>,
@@ -474,7 +472,6 @@ pub async fn browse_packages(
 
 /// Repos rather than Debian sections — core / extra / multilib / whatever the
 /// user has enabled, each with a package count.
-#[tauri::command]
 pub async fn package_repos() -> Result<Vec<(String, usize)>, String> {
     let idx = index().await;
     let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
@@ -484,7 +481,6 @@ pub async fn package_repos() -> Result<Vec<(String, usize)>, String> {
     Ok(counts.into_iter().collect())
 }
 
-#[tauri::command]
 pub async fn package_info(package: String) -> Result<Value, String> {
     if !valid_pkg_name(&package) {
         return Err("invalid package name".into());
@@ -553,8 +549,7 @@ fn after_eep(r: Result<Value, String>) -> Result<String, String> {
     r.map(|v| v.to_string())
 }
 
-#[tauri::command]
-pub async fn install_package(app: AppHandle, package: String) -> Result<String, String> {
+pub async fn install_package(app: Ctx, package: String) -> Result<String, String> {
     if !valid_pkg_name(&package) {
         return Err("invalid package name".into());
     }
@@ -592,8 +587,7 @@ pub async fn install_package(app: AppHandle, package: String) -> Result<String, 
     Ok(log)
 }
 
-#[tauri::command]
-pub async fn remove_package(app: AppHandle, package: String) -> Result<String, String> {
+pub async fn remove_package(app: Ctx, package: String) -> Result<String, String> {
     if !valid_pkg_name(&package) {
         return Err("invalid package name".into());
     }
@@ -620,7 +614,6 @@ pub async fn remove_package(app: AppHandle, package: String) -> Result<String, S
     Ok(log)
 }
 
-#[tauri::command]
 pub async fn package_file_info(path: String) -> Result<PkgFileInfo, String> {
     let p = validate_pkg_file(&path)?;
     let ps = p.to_string_lossy().to_string();
@@ -651,8 +644,7 @@ pub async fn package_file_info(path: String) -> Result<PkgFileInfo, String> {
 /// AUR — but the manifest only knows those two kinds plus first-party, and a
 /// restore verifies against the repos before falling back to the AUR, so
 /// "repo" is the honest default for a hand-picked file.
-#[tauri::command]
-pub async fn install_package_file(app: AppHandle, path: String) -> Result<String, String> {
+pub async fn install_package_file(app: Ctx, path: String) -> Result<String, String> {
     install_package_file_as(app, path, "repo").await
 }
 
@@ -660,7 +652,7 @@ pub async fn install_package_file(app: AppHandle, path: String) -> Result<String
 /// (`repo` | `aur` | `first-party`) — never the file path (see
 /// registry::classify_source). The path is kept in `file` for reference.
 pub(crate) async fn install_package_file_as(
-    app: AppHandle,
+    app: Ctx,
     path: String,
     source: &str,
 ) -> Result<String, String> {
@@ -691,8 +683,7 @@ pub(crate) async fn install_package_file_as(
 /// Several repo packages in ONE transaction (one polkit prompt, one
 /// dependency resolution): what a restore of "everything from the backup"
 /// needs. Same helper verb as a single install — `install-repo` takes a list.
-#[tauri::command]
-pub async fn install_packages(app: AppHandle, packages: Vec<String>) -> Result<String, String> {
+pub async fn install_packages(app: Ctx, packages: Vec<String>) -> Result<String, String> {
     if packages.is_empty() {
         return Err("no packages given".into());
     }
@@ -725,7 +716,7 @@ pub async fn install_packages(app: AppHandle, packages: Vec<String>) -> Result<S
     Ok(log)
 }
 
-async fn install_repo_packages(app: &AppHandle, names: &[&str]) -> Result<String, String> {
+async fn install_repo_packages(app: &Ctx, names: &[&str]) -> Result<String, String> {
     let mut direct = vec!["pacman", "-S", "--noconfirm", "--needed", "--"];
     direct.extend(names.iter().copied());
     let mut helper = vec!["install-repo"];
@@ -750,8 +741,7 @@ async fn install_repo_packages(app: &AppHandle, names: &[&str]) -> Result<String
     Ok(log)
 }
 
-#[tauri::command]
-pub async fn list_tracked_packages(app: AppHandle) -> Result<Vec<Value>, String> {
+pub async fn list_tracked_packages(app: Ctx) -> Result<Vec<Value>, String> {
     registry::packages(&app)
 }
 
@@ -826,7 +816,6 @@ pub async fn upgradable_inner() -> Result<Vec<PkgUpdate>, String> {
     Ok(out)
 }
 
-#[tauri::command]
 pub async fn list_upgradable() -> Result<Vec<PkgUpdate>, String> {
     upgradable_inner().await
 }
@@ -944,14 +933,12 @@ impl Drop for UpgradeGuard {
 /// on a rolling release that is a partial upgrade, and partial upgrades are
 /// unsupported by design — the Updates view says so rather than offering a
 /// button that quietly breaks the system.
-#[tauri::command]
 pub async fn system_upgrade() -> Result<UpgradeOutcome, String> {
     run_system_upgrade(false).await
 }
 
 /// The same upgrade after the person agreed to the removals pacman asked
 /// about — see `Conflict`. Only the frontend's conflict dialog calls this.
-#[tauri::command]
 pub async fn system_upgrade_accept_removals() -> Result<UpgradeOutcome, String> {
     run_system_upgrade(true).await
 }
@@ -1235,7 +1222,6 @@ pub fn classify_restart(touched: &[String], kernel_modules_missing: bool) -> Res
 
 /// The state-only check for the Updates view on open: a kernel updated by
 /// anyone (a terminal `pacman -Syu`, the ISO) still wants a restart.
-#[tauri::command]
 pub async fn restart_state() -> RestartNeed {
     classify_restart(&[], running_kernel_modules_missing())
 }
@@ -1244,8 +1230,11 @@ pub async fn restart_state() -> RestartNeed {
 /// what the ewe package's post-upgrade note asks for) and restarts the shell
 /// service; "logout" goes through the DE's own script when there is one,
 /// so the session ends the way the power menu ends it.
-#[tauri::command]
-pub async fn restart_action(app: tauri::AppHandle, kind: String) -> Result<(), String> {
+///
+/// "komble" restarts Komble itself, which only the app can do: the answer is
+/// `Ok(true)` and the caller restarts (Tauri's `AppHandle::restart`, the
+/// libewe app's re-exec); every other kind answers `Ok(false)`.
+pub async fn restart_action(kind: String) -> Result<bool, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     match kind.as_str() {
         "reboot" => {
@@ -1284,12 +1273,10 @@ pub async fn restart_action(app: tauri::AppHandle, kind: String) -> Result<(), S
                 .spawn()
                 .map_err(estr)?;
         }
-        "komble" => {
-            app.restart();
-        }
+        "komble" => return Ok(true),
         _ => return Err(format!("unknown restart action {kind:?}")),
     }
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(test)]
@@ -1390,8 +1377,7 @@ mod restart_tests {
 /// install time. Re-reviewing every diff on every rebuild is what paru's
 /// default is, and nobody reads those either — the meaningful consent was at
 /// install.
-#[tauri::command]
-pub async fn aur_upgrade(app: AppHandle) -> Result<String, String> {
+pub async fn aur_upgrade(app: Ctx) -> Result<String, String> {
     let _guard = UpgradeGuard::acquire()?;
     let _working = crate::util::Working::begin();
     let pending = aur_updates().await.unwrap_or_default();
@@ -1426,7 +1412,6 @@ pub async fn aur_upgrade(app: AppHandle) -> Result<String, String> {
 
 /// "Refresh lists" costs nothing and touches nothing: checkupdates already works
 /// against its own database copy, so all we do is drop our in-memory index.
-#[tauri::command]
 pub async fn refresh_lists() -> Result<String, String> {
     invalidate_index();
     invalidate_installed_cache();
@@ -1454,7 +1439,6 @@ async fn aur_get(url: &str) -> Result<reqwest::Response, String> {
     }
 }
 
-#[tauri::command]
 pub async fn aur_search(query: String) -> Result<Vec<BrowseItem>, String> {
     let q = query.trim();
     if q.len() < 2 {
@@ -1489,7 +1473,6 @@ pub async fn aur_search(query: String) -> Result<Vec<BrowseItem>, String> {
 /// install in this app is gated on showing this text first — that is the whole
 /// security model, and it is why the AUR path is a review step rather than a
 /// one-click button.
-#[tauri::command]
 pub async fn aur_pkgbuild(package: String) -> Result<String, String> {
     if !valid_pkg_name(&package) {
         return Err("invalid package name".into());
@@ -1564,7 +1547,6 @@ fn parse_srcinfo(text: &str) -> AurMeta {
 
 /// The package's .SRCINFO from the AUR — for the review card, BEFORE the
 /// clone exists, so the user sees "signed by key X" next to the PKGBUILD.
-#[tauri::command]
 pub async fn aur_srcinfo(package: String) -> Result<AurMeta, String> {
     if !valid_pkg_name(&package) {
         return Err("invalid package name".into());
@@ -1613,7 +1595,7 @@ async fn gpg_has_key(fpr: &str) -> bool {
 /// uses). Nothing here is privileged: gpg creates ~/.gnupg itself and talks
 /// to the keyservers through dirmngr. Each attempt is bounded — a keyserver
 /// that blackholes must not hang the install forever.
-async fn import_pgp_keys(app: &AppHandle, package: &str, keys: &[String]) -> Result<(), String> {
+async fn import_pgp_keys(app: &Ctx, package: &str, keys: &[String]) -> Result<(), String> {
     const ATTEMPTS: [&[&str]; 3] = [
         &["--keyserver", "hkps://keyserver.ubuntu.com"],
         &["--keyserver", "hkps://keys.openpgp.org"],
@@ -1624,7 +1606,7 @@ async fn import_pgp_keys(app: &AppHandle, package: &str, keys: &[String]) -> Res
             "{package}'s sources are PGP-signed but gpg is not installed — install gnupg and retry."
         ));
     }
-    let _ = app.emit(
+    app.emit(
         "install-progress",
         json!({ "id": package, "stage": "keys" }),
     );
@@ -1683,9 +1665,8 @@ async fn import_pgp_keys(app: &AppHandle, package: &str, keys: &[String]) -> Res
 /// `skip_pgp_check` is the explicit, per-install, off-by-default override for
 /// a package whose key genuinely cannot be fetched. It is never the default:
 /// the signature is the one integrity check upstream ships.
-#[tauri::command]
 pub async fn aur_install(
-    app: AppHandle,
+    app: Ctx,
     package: String,
     skip_pgp_check: Option<bool>,
 ) -> Result<String, String> {
@@ -1699,7 +1680,7 @@ pub async fn aur_install(
     drop(working);
     // ALWAYS clear the progress entry — stage events ("clone"/"build") have no
     // terminal marker of their own, and a lingering entry pins "…" on cards
-    let _ = app.emit(
+    app.emit(
         "install-progress",
         json!({ "id": package, "phase": "done" }),
     );
@@ -1752,7 +1733,7 @@ async fn ensure_build_tools() -> Result<(), String> {
 }
 
 async fn aur_install_inner(
-    app: AppHandle,
+    app: Ctx,
     package: String,
     skip_pgp_check: bool,
 ) -> Result<String, String> {
@@ -1761,16 +1742,11 @@ async fn aur_install_inner(
     }
     ensure_build_tools().await?;
 
-    let base = app
-        .path()
-        .app_cache_dir()
-        .map_err(estr)?
-        .join("aur")
-        .join(&package);
+    let base = app.cache_dir().map_err(estr)?.join("aur").join(&package);
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).map_err(estr)?;
 
-    let _ = app.emit(
+    app.emit(
         "install-progress",
         json!({ "id": package, "stage": "clone" }),
     );
@@ -1794,7 +1770,7 @@ async fn aur_install_inner(
         import_pgp_keys(&app, &package, &meta.validpgpkeys).await?;
     }
 
-    let _ = app.emit(
+    app.emit(
         "install-progress",
         json!({ "id": package, "stage": "build" }),
     );
@@ -1823,7 +1799,7 @@ async fn aur_install_inner(
     let mut log = String::from_utf8_lossy(&build.stdout).to_string();
     log.push_str(&String::from_utf8_lossy(&build.stderr));
     // the whole log, so the UI can keep it on screen after the toast is gone
-    let _ = app.emit(
+    app.emit(
         "install-log",
         json!({ "id": package, "ok": build.status.success(), "log": log }),
     );
@@ -1861,7 +1837,7 @@ async fn aur_install_inner(
         .cloned()
         .ok_or_else(|| "makepkg produced no package file".to_string())?;
 
-    let _ = app.emit(
+    app.emit(
         "install-progress",
         json!({ "id": package, "stage": "install" }),
     );

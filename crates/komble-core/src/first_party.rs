@@ -15,11 +15,11 @@
 //!     terminal for sudo, 30 dirty/diverged — see hypr-shell/update.sh), so
 //!     nobody has to hand-download a .tar.zst ever again.
 
+use crate::ctx::Ctx;
 use std::path::PathBuf;
 use std::process::Stdio;
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -224,7 +224,6 @@ async fn sync_version(pkg: &str) -> Option<String> {
 /// its own install log (`list_tracked_packages`) never had them. The
 /// Installed page listed none of them while Updates did (ewe browser,
 /// 2026-10-19). Local only: `pacman -Q`, no GitHub call.
-#[tauri::command]
 pub async fn first_party_installed() -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for (pkg, repo, summary) in DISCOVER {
@@ -246,7 +245,6 @@ pub async fn first_party_installed() -> Result<Vec<Value>, String> {
 /// passes in (the update IS the system upgrade); "release" — no repo knows
 /// it (a get.sh / developer install), so the newest GitHub release is the
 /// reference and `pacman -U` of its asset is the update.
-#[tauri::command]
 pub async fn first_party_status(
     token: Option<String>,
     repo_updates: Option<Vec<RepoUpdate>>,
@@ -307,9 +305,8 @@ pub async fn first_party_status(
 /// the same pkexec `pacman -U` flow as any local package file. Updating
 /// komble-arch from inside Komble is fine on Linux: the running binary keeps
 /// its inode; the new one is picked up at next launch.
-#[tauri::command]
 pub async fn install_first_party(
-    app: AppHandle,
+    app: Ctx,
     pkg: String,
     token: Option<String>,
 ) -> Result<String, String> {
@@ -317,12 +314,12 @@ pub async fn install_first_party(
     let r = install_first_party_inner(app.clone(), pkg.clone(), token).await;
     drop(working);
     // always clear the progress entry (stage events have no terminal marker)
-    let _ = app.emit("install-progress", json!({ "id": pkg, "phase": "done" }));
+    app.emit("install-progress", json!({ "id": pkg, "phase": "done" }));
     r
 }
 
 async fn install_first_party_inner(
-    app: AppHandle,
+    app: Ctx,
     pkg: String,
     token: Option<String>,
 ) -> Result<String, String> {
@@ -334,25 +331,21 @@ async fn install_first_party_inner(
     // a sync repo carries it: install it like any other repo package, never
     // a release asset on top of what pacman already tracks
     if sync_version(&pkg).await.is_some() {
-        let _ = app.emit("install-progress", json!({ "id": pkg, "stage": "install" }));
+        app.emit("install-progress", json!({ "id": pkg, "stage": "install" }));
         return crate::pacman::install_package(app.clone(), pkg.clone()).await;
     }
 
-    let _ = app.emit("install-progress", json!({ "id": pkg, "stage": "resolve" }));
+    app.emit("install-progress", json!({ "id": pkg, "stage": "resolve" }));
     let (version, asset) = latest_release(repo, token.as_deref()).await?;
     let url = asset.ok_or_else(|| {
         format!("{pkg} {version}: the release has no prebuilt package for this machine")
     })?;
 
-    let dir = app
-        .path()
-        .app_cache_dir()
-        .map_err(estr)?
-        .join("first-party");
+    let dir = app.cache_dir().map_err(estr)?.join("first-party");
     std::fs::create_dir_all(&dir).map_err(estr)?;
     let dest = dir.join(format!("{pkg}-{version}.pkg.tar.zst"));
 
-    let _ = app.emit(
+    app.emit(
         "install-progress",
         json!({ "id": pkg, "stage": "download" }),
     );
@@ -368,7 +361,7 @@ async fn install_first_party_inner(
         .map_err(estr)?;
     std::fs::write(&dest, &bytes).map_err(estr)?;
 
-    let _ = app.emit("install-progress", json!({ "id": pkg, "stage": "install" }));
+    app.emit("install-progress", json!({ "id": pkg, "stage": "install" }));
     crate::pacman::install_package_file_as(
         app.clone(),
         dest.to_string_lossy().to_string(),
@@ -385,7 +378,6 @@ async fn install_first_party_inner(
 /// ISO installs): the version is the payload's, the pending one comes from
 /// the checkupdates list the frontend passes in, and the update is the
 /// system upgrade — there is nothing to pull and nothing to re-run.
-#[tauri::command]
 pub async fn ewe_status(
     token: Option<String>,
     repo_updates: Option<Vec<RepoUpdate>>,
@@ -480,8 +472,7 @@ pub async fn ewe_status(
 /// frontend as "ewe-update" events. Only possible when sudo works without a
 /// terminal — update.sh itself enforces that (exit 20) and we translate it to
 /// the "needs-terminal" error the frontend falls back on.
-#[tauri::command]
-pub async fn ewe_update(app: AppHandle) -> Result<String, String> {
+pub async fn ewe_update(app: Ctx) -> Result<String, String> {
     let _working = crate::util::Working::begin();
     let dir = ewe_dir();
     if !dir.join(".git").is_dir() && crate::pacman::installed_version("ewe").await.is_some() {
@@ -513,9 +504,9 @@ pub async fn ewe_update(app: AppHandle) -> Result<String, String> {
             if v["event"] == "error" {
                 last_error = v["message"].as_str().unwrap_or("update failed").to_string();
             }
-            let _ = app.emit("ewe-update", v);
+            app.emit("ewe-update", v);
         } else {
-            let _ = app.emit("ewe-update", json!({ "event": "log", "line": line }));
+            app.emit("ewe-update", json!({ "event": "log", "line": line }));
         }
     }
 
@@ -540,7 +531,6 @@ pub async fn ewe_update(app: AppHandle) -> Result<String, String> {
 /// Fallback when in-app updating is impossible (sudo needs a password, or the
 /// install is a tarball): open the update in a real terminal and let the user
 /// type their password there. Tries the DE's terminals in order.
-#[tauri::command]
 pub async fn ewe_update_terminal() -> Result<(), String> {
     let dir = ewe_dir();
     let inner = if dir.join(".git").is_dir() && dir.join("update.sh").is_file() {

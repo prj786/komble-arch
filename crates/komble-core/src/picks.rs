@@ -19,6 +19,7 @@
 //! the file with it. Komble only ever removes entries; the installer writes
 //! the file (ewe-os `installer/helper/ewe-install-helper`, verb `apps`).
 
+use crate::ctx::Ctx;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -110,8 +111,7 @@ pub(crate) fn settle(
     Some((at, left))
 }
 
-#[tauri::command]
-pub async fn install_picks(app: tauri::AppHandle) -> Result<Value, String> {
+pub async fn install_picks(app: Ctx) -> Result<Value, String> {
     let path = picks_path();
     let Ok(text) = std::fs::read_to_string(&path) else {
         return Ok(json!({"available": false}));
@@ -155,7 +155,6 @@ pub async fn install_picks(app: tauri::AppHandle) -> Result<Value, String> {
 }
 
 /// "Not now" on one pick, or on all of them (`pkg` = null).
-#[tauri::command]
 pub async fn install_picks_dismiss(pkg: Option<String>) -> Result<Value, String> {
     let path = picks_path();
     if let Some(p) = pkg.as_deref() {

@@ -6,12 +6,12 @@
 //! while AM is actively curated and every listed app has an install script we
 //! can mine for the download source (`resolve_am_app`).
 
+use crate::ctx::Ctx;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-use tauri::{AppHandle, Manager};
 
 use crate::util::{client, estr, slug};
 
@@ -104,8 +104,8 @@ struct GhAsset {
 
 // ---------- caching helpers ----------
 
-pub fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_cache_dir().map_err(estr)?;
+pub fn cache_dir(app: &Ctx) -> Result<PathBuf, String> {
+    let dir = app.cache_dir().map_err(estr)?;
     fs::create_dir_all(&dir).map_err(estr)?;
     Ok(dir)
 }
@@ -173,11 +173,7 @@ fn map_items(raw: AmFeed) -> Vec<CatalogItem> {
     out
 }
 
-#[tauri::command]
-pub async fn fetch_catalog(
-    app: AppHandle,
-    force: Option<bool>,
-) -> Result<Vec<CatalogItem>, String> {
+pub async fn fetch_catalog(app: Ctx, force: Option<bool>) -> Result<Vec<CatalogItem>, String> {
     let cache = cache_dir(&app)?.join("am-apps.json");
     if !force.unwrap_or(false) && fresh(&cache, FEED_TTL) {
         if let Ok(text) = fs::read_to_string(&cache) {
@@ -247,9 +243,8 @@ fn version_from_name(name: &str) -> Option<String> {
 /// `SITE="owner/repo"` (GitHub) — resolve those through the Releases API like
 /// any other GitHub app. The rest scrape a download page in their `version=`
 /// line; do the same scrape here and take the best-arch .AppImage link.
-#[tauri::command]
 pub async fn resolve_am_app(
-    app: AppHandle,
+    app: Ctx,
     id: String,
     token: Option<String>,
 ) -> Result<AmResolved, String> {
@@ -424,9 +419,8 @@ fn has_appimage(rel: &GhRelease) -> bool {
         .any(|a| a.name.to_lowercase().ends_with(".appimage"))
 }
 
-#[tauri::command]
 pub async fn resolve_release(
-    app: AppHandle,
+    app: Ctx,
     github_url: String,
     token: Option<String>,
 ) -> Result<ReleaseInfo, String> {
