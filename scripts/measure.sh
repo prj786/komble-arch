@@ -40,7 +40,10 @@
 # PERF_HOME (default: a new temp dir, printed) the fixture home — keep it
 # between invocations to measure warm; PERF_SETTLE (default 5) seconds;
 # PERF_KEEP=<dir> keeps each run's app log and its first/painted/settled
-# frames as PNGs there.
+# frames as PNGs there; PERF_STUBS=<dir> goes on PATH right after the
+# stand-ins (logging stubs for pacman, eep, makepkg, git, …). komble-core finds
+# ewe-conf, ewe-plugin and ewe-theme in $HOME/bin before /usr/bin, never on
+# PATH: put their stubs in the fixture home's bin/.
 set -euo pipefail
 [ $# -ge 2 ] || { echo "usage: $0 <binary> <xdg-config-dir> [app args…]" >&2; exit 1; }
 bin=$(command -v "$1" || true); cfg_src=$2; shift 2
@@ -198,7 +201,7 @@ total=$((warmup + runs))
 for n in $(seq 1 "$total"); do
   rt=$(mktemp -d /tmp/pm.XXXXXX); chmod 700 "$rt"
   if [ "$n" -le "$warmup" ]; then tag="warmup$n"; else tag="run$((n - warmup))"; fi
-  env -i HOME="$home" PATH="$shims:/usr/bin:/bin" LANG="${LANG:-C.UTF-8}" \
+  env -i HOME="$home" PATH="$shims${PERF_STUBS:+:$PERF_STUBS}:/usr/bin:/bin" LANG="${LANG:-C.UTF-8}" \
     XDG_RUNTIME_DIR="$rt" XDG_CONFIG_HOME="$cfg" XDG_DATA_HOME="$home/.local/share" \
     XDG_CACHE_HOME="$home/.cache" XDG_STATE_HOME="$home/.local/state" \
     WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 \

@@ -142,19 +142,22 @@ scripts/            shot.sh, shots.sh, side.py (the new app), mock-shot.py, mock
 | 0 | this plan, the contract inventory, reference shots of 0.28.0 (both themes, every page and state, narrow), the measuring scripts, worktree `.wt/komble-libewe` (`feat/komble-libewe`) | agent (Opus), 2026-12-06 |
 | 1 | foundation: komble-core split (Tauri build still on top of it), the libewe app skeleton `komble-next` — window, rail, Discover (search, sources, categories/repositories, Popular, the virtual grid, skeleton, every empty/error state), For you (picks, banner, missing, installed, empty states), the app page (details, release, package info, needs, links), icons, live theme, single instance, launch flags, `--version`, `--shot=` scenes, tests | agent (Opus), 2026-12-06 |
 | 2 | in parallel on branches off phase 1 (the split is below, "Phase 2"): **ops** (installs, removals, updates, progress, the Working guard and window-close behaviour, toasts, the conflict and restart dialogs, notifications, shell pokes); **installed + updates**; **AUR + wizard + drops** (the PKGBUILD review, makepkg log, local packages, the AppImage wizard, drag and drop, `komble <file>`); **plugins + settings**; **words** (the catalogue: every string through `tr!`, English verbatim, Georgian drafts) | agents |
-| 3 | merge, review (read-only), parity shots of every scene in both themes beside 0.28.0, measurements, PKGBUILD (cargo, no npm/webkit), CI, docs, vault | lead |
+| 3 | merge (`int/komble-phase2`): the four slices in one app, one ops for every page, parity shots of every scene in both themes beside 0.28.0, flows across pages, measurements, the switch checklist ("Phase 4"); PKGBUILD + CI wait for the switch | lead (Opus), 2026-12-06 |
 | 4 | the switch: src-tauri and the Svelte page removed (`src/lib/curated.js` stays), `app/` built as `komble` with App::ID `komble`, release — only when the owner says | lead |
 
-## Architecture (phase 1)
+## Architecture (merged, phase 3)
 
 ### The module map (`app/src`)
 
 ```
 main.rs              trace mark "main", tiny-skia unless ICED_BACKEND says otherwise, ewe::app::run
 lib.rs               the modules (no catalogue yet: phase 2 "words")
-app.rs               Komble (the App): Store, the page, Discover, For you, the app page (Detail),
-                     icons, toasts, the launch; Message + update; route(); load(); the Ops seam;
+app.rs               Komble (the App): Store, the page, every page's state, the app page (Detail),
+                     icons, toasts, the launch; Message + update; route(); go(); load();
                      shortcuts (Ctrl+1…7, Esc); subscriptions; --shot= scenes (scene_start, shot)
+ops.rs               every install, update and removal (the ops API below), the toasts (say),
+                     the dialogs' state, the window's life, the six-hourly check, the stand-in
+aur_shots.rs         the AUR page's, the wizard's and the drops' --shot scenes
 model/
   item.rs            Item: an app as every page knows it (kind AppImage | Pkg | Eep), built from
                      a catalog entry, a search hit, an eep app, a curated app
@@ -170,23 +173,43 @@ model/
   format.rs          formatBytes, en-US counts, stripHtml
   names.rs           names.js ("ewe + Word")
   demo.rs            dev-mock.html's answers (shots, tests)
+  installed.rs       Installed + InstalledLists: the lists, the tiles, the menu, the needs
+  updates.rs         Updates: the check, the run of Jobs (one at a time, through ops), the log
+  aur.rs             the AUR page's state; the review gate (can_build / start_build)
+  wizard.rs          the AppImage wizard's state
+  plugins.rs         Plugins + the sheets: entries, the ewe-plugin calls (Call → execute)
+  plugins_demo.rs    the dev mock's plugins and its state verbs
+  settings.rs        Settings: settings.json (Prefs; `prefs.saved` is what ops reads), checks
 services/
   backend.rs         Backend::Real(Ctx) | Demo; one method per question, each a Task<Reply>
+  aur.rs             the AUR page's and the wizard's questions (search, PKGBUILD, .SRCINFO, file)
+  drop.rs            what a drop or a path opens; the window-wide drop subscription
   events.rs          the core's Emit → a channel → Message::Event
   icons.rs           app icons: fetch / decode / resize on workers, bounded cache, disk cache
   launch.rs          Args → Launch { route, open, shot, shot_width, shot_height }
   trace.rs           start-up marks for perf (EWE_APPS_TRACE=1)
+  trim.rs            malloc_trim after the catalog's read (the freed parse goes back)
 view/
-  mod.rs             the window: app_shell(rail, page), the toaster, the app page over a scrim
-                     (modal_card); Layout (the window or --shot-width); glyph() (icons.js names)
+  mod.rs             the window and its layers: app_shell(rail, page) → the app page (modal_card)
+                     → ops' dialogs → the wizard + drop zone → the plugin sheet → the toasts;
+                     the root sized to --shot-width/height; Layout; glyph() (icons.js names)
+  parts.rs           every page's parts: page / page_with, group, group_of, group_head, well, note
   rail.rs            Sidebar.svelte
   discover.rs        Discover.svelte: header, toolbar (wraps like the CSS), Popular, the grid
   foryou.rs          ForYou.svelte
   detail.rs          AppDetail.svelte (+ AppNeeds)
   card.rs            AppCard.svelte, CuratedCard.svelte, the skeleton card
   icon.rs            AppIcon.svelte
-  placeholder.rs     the pages phase 2 ports: their header and "Not in this build yet"
-  style.rs           the looks app.css had and no card has (cards on surface-overlay, the tile)
+  installed.rs       Installed.svelte, AppTile, InstalledLists.svelte; windowed blocks
+  updates.rs         Updates.svelte
+  aur.rs             AurInstall.svelte (AurMsg, update, review(), take_package(), event())
+  wizard.rs          InstallWizard.svelte, the drop zone (WizardMsg, open(), dropped(), layers())
+  plugins.rs         Plugins.svelte + PluginRow
+  plugin_sheet.rs    PluginSheet, Add plugin, New plugin (their layer)
+  settings.rs        Settings.svelte
+  dialogs.rs         ConflictDialog, RestartDialog (ops' dialog)
+  style.rs           the looks app.css had and no card has (cards on surface-overlay, the tile,
+                     the log, the floating wizard, the drop zone, the file box)
 ```
 
 ### The Message tree
@@ -199,12 +222,13 @@ Message::Open(Box<Item>) | CloseDetail | Escape | Disarm   // the app's page
 Message::Reply(Box<Reply>)           // the back end answered (services/backend.rs)
 Message::Event(Event)                // the back end spoke (install-progress, eep-changed …)
 Message::IconsWanted / Icon          // the icon cache
-Message::Ops(Op)                     // ---- the phase-2 seam: Install, Update, Remove, Review,
-                                     //      InstallPick, DismissPick, InstallMissing,
-                                     //      InstallManifest, FixNeed ----
+Message::Ops(Op)                     // every install, update and removal (ops.rs, the table below)
+Message::Installed(installed::Msg) | Updates(updates::Msg)
+Message::Aur(AurMsg) | Wizard(WizardMsg) | Drop(DropEvent)
+Message::Plugins(plugins::Msg) | Prefs(settings::Msg)
 Message::Link(url) | Opened          // a homepage in the browser (ewe::desktop::open)
-Message::Activated(Launch)           // a second launch
-Message::Settings | Painted | Shot(ShotStep) | Rescaled | Toast
+Message::Activated(Launch)           // a second launch (its route, its file)
+Message::Painted | Shot(ShotStep) | Rescaled | Toast | Focused
 ```
 
 ### How to…
@@ -213,18 +237,22 @@ Message::Settings | Painted | Shot(ShotStep) | Rescaled | Toast
   over the core's async fn, or `ewe::desktop::blocking` for a sync one; Demo: the mock's answer
   from `model/demo.rs`), a `Reply` variant, its arm in `Komble::reply`. Never call the core, the
   disk or a process from `update`, `view` or `init`.
-- **Run an operation** (phase 2): `Op` is the seam. Install = the core's install fn in a Task with
-  the busy/progress state in `Store` (`busy_pkgs`, `eep_busy`, `progress` — the shared sets the
-  page had, so a card and the app page agree), toasts as `actions.js` words them, `refresh` after.
-  `install-progress` events update `Store.progress` (`Message::Event`).
-- **Add a page.** A `view/<page>.rs` with `view(app, layout)`, its state in `model/`, its
-  messages in an arm of `Message`, its `Page` already exists; replace its `placeholder` arm.
+- **Run an operation**: `app.op(Op::…)` (or `Op::Then(op, msg)` for a step that must hear when
+  it is over); never the core's transaction from a page. "The ops API" below lists them; a new
+  one is an `Op` variant, a `Job` (`real()` = komble-core, `fake()` = the stand-in), and a `Done`
+  arm — a page's own answer goes back through `Back`.
+- **Say something**: `app.say(words, Say::…, ms)` — the one toast helper (it returns a `Task`:
+  keep it; a "…" line's timeout is that task).
+- **Add a page part**: `view/parts.rs` first (the reading column, a group, its well).
 - **Add a look.** A libewe component first; a Komble-only look is a `Button::custom` /
   `Container::custom` in `view/style.rs` from `t.tokens()`. A pixel value a stylesheet stated is
   token arithmetic (`7.0 * s.control_md`), never a literal.
 - **Test it.** `Komble::new(Backend::Demo(..), Launch::default()).with_demo_data()` builds the
   window with every answer in and no task run; `test::app(&a, &core)` for clicks and `has_text`;
-  `a.shortcuts().dispatch(&key, mods, false)` for keys; `a.update(&core, msg)` for the rest.
+  `a.shortcuts().dispatch(&key, mods, false)` for keys; `a.update(&core, msg)` for the rest;
+  `a.ops.take_asked()` is what was asked of ops, `a.ops.said` the last toast's words. A flow
+  across pages: `tests/flows.rs`' `Runner` drives every task `update` returns (iced's task
+  streams on a tokio runtime), so the demo's stand-in answers as the window would see it.
 
 ## Shots (the recipe)
 
@@ -253,6 +281,15 @@ root out at that width (`--shot-width`) inside cage's 1280 px output and side.py
 `XDG_STATE_HOME` under it, a private bus (`dbus-run-session`) and a short runtime dir in headless
 cage — nothing reaches the owner's screen, config or session.
 
+Since the merge `scripts/shots.sh` with no scene list shoots all 115 scenes (phase 1's, then
+plugins/settings, the ops', Installed/Updates', the AUR page's, the wizard's and the drops'; ~8
+minutes). The references are the union of the phase-0 set and each slice's extra states
+(`mock-shots.sh` with the page's stores set as the slice's scene sets them): in phase 3 they sat
+in `scratchpad/komble-port/ref` + `p2-*/ref*`, merged into `p3/ref`. A merge can be checked
+against each slice's own shots before looking at the references: a scene that is pixel-identical
+to its slice's shot carries the slice's review over (phase 3's `vs_slices.py` in the scratch
+folder).
+
 ## Measured (phase 1, 2026-12-06)
 
 Release build (`opt-level "s"`, fat LTO, tiny-skia at 3 — the workspace profile ewe Files uses),
@@ -274,58 +311,101 @@ two other agents' builds (load average 5–12), so the two builds were measured 
 `catalog` 143 (the 10 699-entry catalog read from the cache, parsed and mapped on a worker),
 `painted` 155. With the dev mock's nine apps (`--shot`), the same build holds 31 MB PSS: most of
 the 65 MB is the AM catalog (every entry an `Item` of owned strings, the description twice —
-raw and plain — and the feed's parse transient in glibc's per-thread arenas). Phase 3: shared
-strings, one description, `malloc_trim` after the parse.
+raw and plain — and the feed's parse transient in glibc's per-thread arenas). Phase 3 took the
+easy part (moved strings, one description, `malloc_trim`, two arenas): "Measured (phase 3)".
 
-## Known differences from 0.28.0 (phase 1)
+## Measured (phase 3, the merged app, 2026-12-06)
 
-The app's doing, to settle in phase 2/3:
+The same method as phase 1 (`scripts/measure.sh`: release build, headless cage, Ewe Dark,
+1280×720, one warm-up + 7 runs, medians, PSS/RSS of the app and every process under it at +5 s),
+back to back with the installed 0.28.0 in one quiet window (load average 1.2–2.4, one other
+agent on the box). "Real" is the real back end in a throwaway home with the AM catalogue cached
+(10 711 AppImages, a day fresh) and logging stubs: `PERF_STUBS` on PATH (pacman's and eep's
+read-only verbs pass, every other verb and pkexec, sudo, makepkg, git, qs, notify-send, xdg-open
+refused) and the home's `bin/ewe-conf`, `bin/ewe-plugin` (komble-core's own lookup). "Mock" is
+`--shot=discover` (the dev mock's nine apps). "After every page": the window at +6 s, then
+Ctrl+2 … Ctrl+7, Ctrl+1 through `wtype`, 3 s a page, PSS 2 s after the last (3 runs, median).
 
-- Text sits 1–2 px higher in iced than in WebKit at the same line height (titles, card names); the
-  Segmented control's items are ~1 px narrower each (text metrics), so the search field is ~7 px
-  wider at 1280 px. A placeholder too long for its field is clipped, not ellipsized.
-- Scroll areas show libewe's thin scrollbar (the Scrollbar card) while they can scroll; WebKit's
-  overlay bar faded out.
-- "Refreshing…" (the catalog loading) is libewe's loading button: a spinner on the button at rest;
-  the page dimmed the whole button (disabled).
-- The pages phase 2 ports show their header and "Not in this build yet".
-- The app page's screenshots strip (`item.screenshots`) is not drawn: the AM catalog has none
-  today; phase 2 can draw it with the icon service at `3 × control-2xl` tall.
-- Strings are in code, not a Fluent catalogue (phase 2 "words"); Komble had no Georgian.
+|                                   | Komble 0.28.0 (`/usr/bin/komble`) | komble-next, merged | komble-next, final |
+| --------------------------------- | --------------------------------- | ------------------- | ------------------ |
+| first frame (real)                | 471 ms                            | 149 ms              | **149 ms**         |
+| painted, the catalog drawn (real) | 717 ms                            | 166 ms              | **165 ms**         |
+| PSS at +5 s (real)                | 389.8 MB (komble 155.6 + WebKitWebProcess 213.6 + WebKitNetworkProcess 20.6) | 65.8 MB | **57.9 MB** |
+| RSS at +5 s (real)                | 581.4 MB                          | 72.7 MB             | **64.7 MB**        |
+| PSS at +5 s (mock)                | —                                 | 23.6 MB             | **23.6 MB**        |
+| PSS after every page (real)       | 465.8 MB (454–495)                | —                   | **71.5 MB** (69.6–73.9) |
+| processes                         | 3                                 | 1                   | 1                  |
 
-The ops (phase 2), against the 15 ops scenes:
+"Final" is the merged app with the catalogue's easy wins (phase 3): each `Item` moves the
+core's strings instead of cloning them; an AM description is kept once (81 of 10 711 carry
+markup); `malloc_trim(0)` after the read; two malloc arenas (`mallopt(M_ARENA_MAX, 2)` in
+`main`). An `smaps` of a run before the arena limit (69 MB) had ~14 MB of the binary's pages,
+~7 MB of softbuffer (the window's pixels, two buffers), ~0.5 MB of fonts and ~47 MB of heap and
+arenas; the final 58 MB leaves ~36 MB there: the catalogue's ~10 MB of `Item`s and strings, the
+rest the parse's and the workers' leftovers. The next steps, not easy wins: a smaller `Item` for AM entries (most of its 19
+strings are empty for them), a compact copy of the catalogue after its parse.
 
-- **Toasts**: no 2 px timer line (libewe draws it only on a toast with an action; the page drew
-  it on every toast); the busy spinner is neutral (the page's was `accent`); one line with an
-  ellipsis (the page clamped at three: a pacman log tail shows its first line). A busy toast
-  ("…") goes after its time like the page's, but the dismissal is a task (`Op::ToastOut`), so a
-  hover does not hold it.
-- The app page's "Updating… N%" is libewe's loading button (the primary at rest with a spinner);
-  the page's was a disabled primary with a spinner — the same call as phase 1's "Refreshing…".
-- For you's install note (view/foryou.rs, phase 1): libewe's inline alert always has a title in
-  the tone colour, so the note reads as an info-coloured title; the page's was body text in
-  `text-primary`. Its banner's "Install N" looks disabled while an install runs (the page's CSS
-  kept the hero button's look although it was disabled).
-- The text of the conflict dialog's description wraps one word earlier (iced's text is a little
-  wider than WebKit's, as in phase 1).
-- Kept on purpose (sturdier, same words): a second press on an AppImage's Install while its
-  release is resolved does nothing (the page started a second download); a transaction's answer
-  marks the cards at once (eep's changed apps, the package) before the lists are read again;
-  "Relaunch Komble" execs `komble --updates` (Tauri's restart repeated the launch's arguments);
-  a window brought back by a second launch keeps the app's state and opens on Discover or the
-  launch's page (the page was built anew).
-- (aur + wizard + drops) "Installing…" in the wizard's footer is libewe's loading button
-  (the primary fill with an on-accent spinner, "busy, not disabled" per the Button card);
-  the page drew it disabled. A toast is one line with an ellipsis (libewe's Toast); the
-  page clamped a long one (a makepkg failure) to three lines. In `rich_text` a span in
-  Geist Mono (the signing key, `gpg --recv-keys`) is followed by ~4 px more than WebKit
-  leaves. The Step indicator's 1 px lines land on a half pixel (two lighter rows). The
-  PKGBUILD box shows libewe's scrollbars while it can scroll; the log text cannot be
-  selected (WebKit's `pre` could). The skip-signature checkbox is drawn disabled while a
-  build runs (the page disabled it but its checkbox did not look it). Geist sets a few px
-  wider in iced, so the wizard's 15 px description wraps a word earlier.
+## Known differences from 0.28.0 (final, after the merge)
 
-## Gotchas met in phase 1
+Every scene of every slice (115, both themes, the 700/560 px ones) was shot from the merged build
+and looked at beside 0.28.0; what is left is below. None is a missing feature or wrong words.
+
+**Text and metrics** (iced + cosmic-text against WebKit)
+
+- Text sits 1–2 px higher at the same line height (titles, card names); Geist sets a few px wider,
+  so a long line wraps a word earlier (the conflict dialog's and the wizard's descriptions); a Geist
+  Mono span in rich text (the signing key) is followed by ~4 px more; the Segmented control's
+  items are ~1 px narrower (the search field ~7 px wider at 1280 px). A placeholder too long for
+  its field is clipped, not ellipsized.
+- Installed sorts names as a person reads them (case aside, numbers by value); the references
+  were shot under `LANG=C.UTF-8`, where WebKit put every capital before "ewe". Dates read in UTC.
+
+**Controls**
+
+- Scroll areas (the PKGBUILD box too) show libewe's thin scrollbar while they can scroll;
+  WebKit's overlay bar faded out. The build log cannot be selected (WebKit's `pre` could).
+- A button at work is libewe's loading button, "busy, not disabled": Refreshing…, the app page's
+  Updating… N%, the wizard's Installing…, Updates' Checking… and Update all's Updating…; the page
+  drew them disabled. For you's banner "Install N" looks disabled while an install runs (the
+  page kept the hero look). The skip-signature checkbox looks disabled while a build runs.
+- The Step indicator's 1 px lines land on a half pixel (two lighter rows).
+- Installed: the ⋯ menu opens at the button's left (0.28: aligned at its end); the ⋯ shows on
+  hover only, so the keyboard reaches no tile menu. Plugins' switches have no accessible name; ⋯
+  buttons carry libewe's tooltip.
+- The app page's screenshots strip is not drawn (the AM catalog has none today).
+
+**Toasts** — one helper for every page (`Komble::say`: stores.js `toast()`, the close button,
+`alert-circle` for a failure, 5 s / 8 s / its own time):
+
+- no 2 px timer line (libewe draws it only on a toast with an action); the busy spinner is
+  neutral (0.28: accent); one line with an ellipsis (0.28 clamped a makepkg or pacman failure to
+  three lines); a busy "…" toast goes after its time through a task, so a hover does not hold it.
+
+**Plugins and Settings**
+
+- The sheet does not slide in (built app-side: libewe's sheet has no lead tile or subtitle); a
+  click a control takes (the filter, a header button) leaves a sheet open, where bits-ui closed
+  it on any press outside; an option's pick shows at once (0.28 waited for the re-read); a typed
+  number or text is written on Enter or when its sheet closes or switches (0.28: on blur); a
+  colour option's swatch opens a popover with its `#rrggbb` (WebKit opened GTK's chooser); New
+  plugin's "Created …" toast stays (0.28 replaced it at once with "Done"); Show advanced options
+  keeps the fields' unsaved edits; the Kinds checkboxes wrap to a third line at 400 px.
+- For you's install note is libewe's inline alert (its title in the tone colour; 0.28: body
+  text).
+
+**Kept on purpose** (sturdier, same words)
+
+- A second press on an AppImage's Install while its release resolves does nothing (0.28 started
+  a second download); a transaction's answer marks the cards at once before the lists are read
+  again; "Relaunch Komble" execs `komble --updates`; a window brought back by a second launch
+  keeps the app's state and opens on Discover or the launch's page; a page chosen again from the
+  rail stays as it is (0.28's `$route` did not mount it again) — Installed and Updates included;
+  a failed desktop step in Updates drops the desktop's other steps (0.28's one `try`); Plugins'
+  filter applies at once (0.28's applied at the next re-read, a Svelte reactivity slip).
+- Strings are in code, not a Fluent catalogue (the "words" slice did not run); Komble had no
+  Georgian.
+
+## Gotchas (phases 1–3)
 
 - **A strut is a child, so it takes a spacing slot.** `row![space().height(32), lead, …].spacing(12)`
   puts 12 px after the invisible strut; libewe's list row nests the content in its own row
@@ -373,42 +453,67 @@ The ops (phase 2), against the 15 ops scenes:
   `drop_target` under the pointer it answers "no drop", and it has no hover callback;
   Komble listens to `ewe::transfer::drops()` itself (services/drop.rs).
 
-## libewe: gaps met (no libewe change was needed for phase 1)
+- **(phase 3) libewe's `modal` layer fills what it is given, dialog or none.** Sizing only the
+  shell for `--shot-width` left every layer above it (the wizard, the drop zone) spread over
+  cage's 1280 px after the merge; `view::window` sizes the whole root last.
+- **(phase 3) One scroll-to-end for scenes** (`plugins::to_end`): the pause, the snap, then a
+  no-op message, or the headless window keeps the unscrolled frame (plugins-none, settings-end).
+- **(phase 3) komble-core never looks up `ewe-conf`, `ewe-plugin` or `ewe-theme` on PATH**:
+  `$HOME/.config/quickshell/../../bin/<tool>` first, then `/usr/bin`. Logging stubs on PATH do
+  not catch them — a measuring or test home needs them in its own `bin/`
+  (`scripts/measure.sh`'s `PERF_STUBS` covers the PATH ones: pacman, eep, makepkg, git, …).
+- **(phase 3) `say()` returns the busy toast's timeout task**: batch it beside the next step,
+  never `chain` after it (the step would wait 5 s).
+- **(phase 3) Flows need the tasks run**: `ewe::test` runs none, so an `Op::Then`'s message or a
+  stand-in's events never come unless the test sends them; `tests/flows.rs`' `Runner` drives
+  them (`iced_runtime::task::into_stream`). A stand-in held halfway (`Demo::hold`) keeps
+  `util::working()` true until the runner is dropped.
+- **(phase 3) Installed reads the demo's lists, which never move**: after a stand-in install,
+  opening Installed sets `store.appimages` back to the demo's list; a flow test hands Installed
+  the back end's answer itself.
+- **(phase 3) The hooks of this box** stop a Bash call that holds `rm -rf`, `kill` or
+  `git checkout --`, even inside a heredoc: write scripts with the editor, move with `mv`, undo
+  with `git apply -R` of a saved patch.
 
-- `modal` takes only libewe's own `Dialog` card; the app page is a custom card (icon, meta,
-  actions over a line, a scrolling body), so the app builds the same layer from `stack` +
-  `opaque` + a scrim `mouse_area` + `focus::scope` (`view::modal_card`), Esc through the shortcut
-  map. Candidate libewe API: `modal_with(base, Option<Element>, on_close)` with the Layer's Esc /
-  outside-click / focus semantics.
-- `app_card` follows the App card's newer states (Open / Update / Remove, size in the meta);
-  Komble's are "Installed" badge, "Review…" for the AUR, eep "Update", "Unavailable", the
-  progress label's words, the card filling its grid cell. Built app-side from libewe parts
-  (`view/card.rs`); candidate: `app_card(..).width(Fill)` + a footer override.
-- `side_nav`'s count badge is neutral and has no collapsed dot; Komble's is the solid accent badge
-  with a dot on the icon below 720 px. Built app-side (`view/rail.rs`) from `Button::Nav`,
-  `focusable`, `badge(..).tone(Accent).solid()`, `badge_dot(..).ring()`.
-- `empty_state` takes a glyph name only; the "Searching…" state has a spinner in the disc (built
-  app-side).
-- `list_in` pads 4 px inside the border (CSS: 1 + 4) and has no row gap (CSS: 2 px); For you builds
-  its well (`view/foryou.rs` `well`).
-- (ops) Toast: the timer line on every timed toast, a busy toast that still times out (and pauses
-  on hover), the spinner in `accent`, up to three lines. `toaster` the same widget shape with and
-  without toasts.
-- (ops) The runtime: a window of kind `MAIN` opened after the main one closed should become the
-  main window (`core.window`, `window_size`, the raise on `activate`).
-- (ops) `inline_alert` with a description and no title (For you's install note).
+## libewe: what Komble needed and built app-side (deduplicated, phases 1–3)
 
-- (aur + wizard + drops) `inline_alert` takes its body as a string; the PGP alert (code
-  spans) and the build-failure alert (a log) build the same layout app-side
-  (`view::aur::alert`). Candidate: `inline_alert(..).content(element)`. `install_wizard`
-  fills its parent and its footer is Back / Continue with an arrow; the floating wizard
-  with Cancel / Install (a leading icon) / Done is built app-side from `step_indicator`,
-  `shell::mark` and buttons. Candidates: `install_wizard(..).floating()` (content height,
-  `shadow-float`) and footer actions the app gives. `file_row` always draws a remove
-  button; the wizard's file (`.ewe-file`, none) is app-side. `file_drop_zone` cannot fill
-  its parent's height; the window-wide zone is a container with the Dragging look
-  (`style::drop_zone_over`). A loading button cannot look disabled. The Step indicator's
-  lines are not snapped to whole pixels.
+No libewe change was made; the build patches libewe locally with the menu-row centring fix
+(`.wt/libewe-fix`, `.cargo/config.toml`, never committed) — it must land in libewe main and the
+app's pin move to it before the switch. Candidates, most useful first:
+
+1. **A custom card in the modal Layer** (`modal_with(base, Option<Element>, on_close)` with the
+   Layer's Esc / outside-click / focus): the app page (`view::modal_card`) and the floating
+   wizard build it from `stack` + `opaque` + a scrim. And the Layer's size = its base's (it
+   fills today, see the gotcha).
+2. **Toast**: the timer line on every timed toast; a busy toast that times out (and pauses on
+   hover); the spinner in `accent`; up to three lines; `toaster` the same widget shape with and
+   without toasts (today the root changes type, so the window's state is rebuilt).
+3. **The runtime**: a window of kind `MAIN` opened after the main one closed becomes the main
+   window (`core.window`, `window_size`, the raise on `activate`).
+4. **`inline_alert`**: a description without a title (For you's note) and `.content(element)`
+   (the PGP alert with code spans, a build log).
+5. **Sheet** with `lead(..)` and `subtitle(..)`, rows outside it that switch it without the
+   outside-click closing it (`plugin_sheet::card` and its layer).
+6. **Install wizard** `floating()` (content height, `shadow-float`) with the app's footer actions;
+   `file_row` without a remove button; `file_drop_zone` that fills its parent; a window-wide drop
+   with a hover callback (`drag_area` answers "no drop" outside a `drop_target`; Komble listens
+   to `transfer::drops()`); Step indicator lines snapped to whole pixels.
+7. **Buttons**: a ghost button in the danger tone (Installed, Plugins); a loading button that can
+   look disabled; a full-width button with its label at the start (`.folder-btn`).
+8. **Menu**: an item's forced hover (the armed Remove); `MenuAt::Widget` aligned at the widget's
+   end. **Focus**: a focusable's focus as state or a message (focus-within: ⋯ and the Menu key).
+9. **Fields**: `text_field(..).on_blur(..)`; a colour field (`#rrggbb`, swatch, picker);
+   `switch(..)` with an accessible name only (`.label` draws a visible one).
+10. **Lists**: a virtual section inside a page that scrolls as a whole (Installed windows its
+    blocks behind `sensor`); `list_in` with the `.ewe-list` inset (1 + 4 px) and a 2 px row gap
+    (`view::parts::well`).
+11. **Cards and badges**: `app_card(..).width(Fill)` with a footer override (Komble's states);
+    `side_nav`'s count as a solid accent badge with a dot below 720 px; `empty_state` with a
+    spinner in the disc ("Searching…", "Reading your plugins…").
+12. **Widget operations that redraw** (`snap_to_end` today needs a no-op message after it).
+13. **test-utils**: `has_text` over rich text (a toast's `**bold**` spans); a task runner (what
+    `tests/flows.rs` builds on `iced_runtime`); `click_text` with an index or a scope (the
+    Step indicator says "Install" too).
 
 ## Phase 2: the split
 
@@ -438,7 +543,7 @@ marked).
 | op | from | does (the 0.28 spec) |
 |---|---|---|
 | `Install(item)`, `InstallCurated(item)`, `Update(item)`, `Remove(item)` | cards, the app page | AppCard / CuratedCard / AppDetail: eep → `eepRun`; AUR → `Review`; a repository or ewe package → pacman / first-party under `busy_pkgs`; an AppImage → `installFromItem`, its `progress` the card's state; `Remove` arms first (4 s) |
-| `Review(pkg)` | anything AUR | `store.aur_review = Some(pkg)` (For you also fills `store.aur_queue`), the app page closes, page = Aur. **The AUR page takes `store.aur_review` (`Option::take`) and opens that review.** |
+| `Review(pkg)` | anything AUR | the one review path: `view::aur::review(app, pkg, queue)` — the app page closes, the AUR page opens the PKGBUILD; from For you the file's other missing AUR apps (or the other AUR picks, for a pick) queue behind it (`app.aur.queue`), elsewhere the queue stays |
 | `Eep(EepVerb::{Install, Update, Remove, Hide}, vec![EepApp { eep, name }])` | Installed (remove / hide), Updates (eep updates) | `actions.js` `eepRun`: `eep_busy["eep:<id>"]`, the toasts, eep's words on a failure, `eep available` again |
 | `RemovePackage { pkg, name }` | Installed's tiles and lists | `busy_pkgs`, "Removing **name** (pkg)…", "Removed **pkg**", the lists again |
 | `RemoveAppImage { id, name }` | Installed | `store.removing` (the tile's "Removing…"), "Removed **name**" |
@@ -449,26 +554,43 @@ marked).
 | `PokeShell` | Updates, after its check | `de::poke_shell_updates` (every privileged run pokes by itself) |
 | `FixNeed { need, app, key }` | the app page, Installed's needs | `store.fixing` ("Getting it…", every fix button waits), "Done. Restart **app** to use it.", `needs(key)` again (`Reply::Needs`) |
 | `InstallPick`, `DismissPick`, `InstallMissing`, `InstallManifest` | For you | ForYou.svelte's flows (`ensureCurrent` first, `install_note`, `install_error`, the picks read again) |
+| `InstallFirstParty { pkg, latest }`, `UpdateEwe`, `UpdateEweInTerminal` | Updates' desktop steps | "Updating **ewe Settings** to x…" → "Updated …"; "Updating the ewe desktop…" (`ewe_update`, its `ewe-update` lines Updates' log) → "…The shell restarts by itself."; "needs-terminal" → the 7 s warning and `updates::Msg::DesktopFailed(true)`; any failed desktop step → `DesktopFailed(false)` (the desktop's other steps go, as updateDesktop's one `try`) |
+| `InstallPacmanContrib` | Updates | "Installing **pacman-contrib**…", then "…Checking for system updates…" |
+| `InstallFuse2` | Settings' system check | `install_fuse2`; the answer is `settings::Msg::FuseDone` |
+| `AurBuild { pkg, skip_pgp }`, `InstallFile(path)` | the AUR page (only after the review gate) | `aur_install` / `install_package_file`; the answers are `AurMsg::Built` / `AurMsg::LocalInstalled` |
+| `InstallLocalAppImage { path, name, version }` | the wizard | `install_local_appimage` into `prefs.saved.appimage_dir`; the answer is `WizardMsg::Installed` |
+| `InstallPlugin { id, ok }` | Plugins' Install | `plugin_install` (its missing packages through pacman first); the answer is `plugins::Msg::Ran { ok, .. }` (the demo answers from Plugins' own copy) |
 
 - **Store fields ops fills** (read them, don't keep copies): `busy_pkgs`,
   `eep_busy` ("eep:<id>" → install | update | remove | hide), `progress` (id →
   `Progress { downloaded, total, integrating, stage }`, from `install-progress`;
   `stage` is the AUR build's and first-party's), `removing` (AppImage ids),
-  `fixing`, `upgrading`, `restart_need` (`Restart { level, reasons, packages }`),
-  `aur_review`, `aur_queue`, `build_log` (`install-log`: package → log), `ewe_log`
-  (`ewe-update` lines as Updates formatted them, the last 400).
+  `fixing`, `upgrading`, `restart_need` (`Restart { level, reasons, packages }`;
+  Updates' alert reads it). The pages keep no copy: Installed's `removing` / `fixing`,
+  Updates' `restart` and its own `restart_state` read, ops' `aur_review` / `aur_queue` /
+  `build_log` / `ewe_log` went at the merge (the AUR page keeps the open review's log and
+  queue, Updates update.sh's lines).
+- **Settings** a transaction needs (the GitHub token, the AppImage folder, the update
+  notification) are `app.prefs.saved` — settings.json as read at the start and saved;
+  no op reads the file again.
 - **Toasts**: `self.say(words, Say::Info | Success | Warning | Error, ms)` is
-  stores.js `toast()`: one at a time, the close button, 5 s, 8 s for a failure, or
-  `ms`; an info line ending in "…" shows the spinner and still goes after its time.
-- **Events**: `Message::Event` is `ops::event` (`install-progress`, `install-log`,
-  `eep-changed`, `ewe-update`).
+  stores.js `toast()` for every page: one at a time, the close button, `alert-circle` for
+  a failure, 5 s, 8 s for a failure, or `ms`; an info line ending in "…" shows the
+  spinner and still goes after its time (the returned `Task`). `ops.said` keeps the last
+  words (tests: a toast's `**bold**` spans are not one text to `has_text`).
+- **Events**: `Message::Event` goes to `Updates::event` (`ewe-update`), `aur::event`
+  (the review's stage and `install-log`), `wizard::event` (`integrating`) and
+  `ops::event` (`install-progress` → `store.progress`, `eep-changed`).
+- **What was asked**: `ops.asked`, the last 32 page-facing ops as one line each
+  ("remove_package yt-dlp", "eep Update firefox,libreoffice") — the tests' view.
 - **Dialogs**: `view/dialogs.rs` (conflict, restart) over the window; the toasts
   over every layer, on a layer of their own (`view::window`).
 - **Scenes**: `ops::scene` runs before phase 1's scenes in `shot()`; the demo's
   stand-in (`ops::fake`, `Demo { hold, fail, conflict, restart }`) answers every
   transaction with dev-mock.html's events — nothing is installed in a test or a
   shot.
-### aur + wizard + drops (`komble/aur`): what it is and what the merge must know
+
+### aur + wizard + drops (`komble/aur`): what it is and what the merge must know (done in phase 3)
 
 **Files.** `view/aur.rs` (AurInstall.svelte: the page, `AurMsg`, `update`, `review()`,
 `take_package()`, `event()`), `model/aur.rs` (its state; **the review gate**:
@@ -515,6 +637,83 @@ app a drag hovers. Always a copy: the file stays where it was.
   switch to `say` at the merge.
 - `view::window` (both changed it): shell → app page → ops' dialogs → the wizard and the
   drop zone → the toasts on top.
+
+## Phase 4: the switch — what changes (not done; only when the owner says)
+
+The merged app is `komble-next` beside the Tauri build. The switch makes it `komble` in the
+same package (`komble-arch`), with the same contracts (the inventory above). In order:
+
+**Before**
+
+1. libewe main gets the menu-row centring fix this build takes from `.wt/libewe-fix`
+   (`.cargo/config.toml`, local only, never committed); `app/Cargo.toml` (both lines) and the
+   workspace `[patch.crates-io] iced_tiny_skia` move to that rev, `Cargo.lock` with them.
+2. A real pass on a throwaway VM (`ewe-os/run-iso.sh`): an install from each source, a removal,
+   Update all with a real `-Syu` (the conflict dialog, the restart dialog, "Relaunch Komble"),
+   an AUR build, a dropped AppImage, a plugin install, the window closed mid-transaction and a
+   second launch. Nothing of that has run against the real back end yet.
+3. Optional first: the "words" slice (Fluent catalogue, Georgian drafts).
+
+**The package** (`PKGBUILD`)
+
+- `build()`: `cargo build --release --locked -p komble` from the workspace root — no `npm ci`,
+  no Tauri CLI (the "Build through the Tauri CLI" comment goes). Keep `options=(!lto !debug)`
+  (ring's assembly under makepkg's C LTO; Rust LTO stays in `[profile.release]`).
+- `package()`: `install -Dm755 target/release/komble "$pkgdir/usr/bin/komble"`; the helper, the
+  polkit policy and `packaging/komble.desktop` as they are. The PNG icons come from
+  `src-tauri/icons/{32,64,128,256}x*.png` today: move them to `packaging/icons/` first.
+- `depends`: drop `webkit2gtk-4.1`, `gtk3`, `libayatana-appindicator` (no tray since the
+  contract says none); add `wayland` and `libxkbcommon` (winit opens them with dlopen, as ewe
+  Files' PKGBUILD lists them); keep `polkit`, `pacman`; `optdepends` unchanged.
+- `makedepends`: `rust cargo git` (libewe is a git dependency) — no `nodejs`, `npm`.
+- `release.yml`: the Arch container's `pacman -S` list loses `nodejs npm webkit2gtk-4.1 gtk3
+  libayatana-appindicator`; the `_tag`/`pkgver` rewrite and the upload stay.
+
+**CI** (`.github/workflows/ci.yml`): no apt WebKit/appindicator stack and no Node; from the
+workspace root `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked --
+-D warnings`, `cargo test --workspace --locked` (the UI tests need no display), the token lint
+(`cargo ewe lint` from libewe), `bash -n PKGBUILD packaging/komble-helper`; keep
+`scripts/check-curated.mjs` (Node only for it) or port it to a Rust test over
+`model/curated.rs`.
+
+**The names**
+
+- `app/Cargo.toml`: package and `[[bin]]` `komble-next` → `komble` (the lib is already
+  `komble`); `app.rs` `App::ID` `"komble-next"` → `"komble"` — the Wayland app id =
+  `StartupWMClass=komble` the shell focuses by, and the single-instance bus name.
+- The scripts' `target/*/komble-next` (shots.sh, measure.sh usage, this doc's recipes).
+
+**What goes, what stays**
+
+- Goes: `src-tauri/` (and the workspace's `exclude`), the Svelte page (`src/` but one file),
+  `index.html`, `package.json`, `package-lock.json`, `vite.config.js`, `svelte.config.js`,
+  `jsconfig.json`, `components.json`; `dev-mock.html` and `scripts/mock-shots.sh` with the page
+  (the 0.28 references stay in the scratch folders; tag the last Tauri commit first).
+- **Stays at `src/lib/curated.js`**: the ewe installer copies this exact path
+  (`ewe-os/installer/scripts/sync-curated.sh`: `${komble}/src/lib/curated.js`), the app
+  `include_str!`s it (`model/curated.rs`), `scripts/check-curated.mjs` validates it. Moving it
+  means changing ewe-os' script in the same wave.
+- `packaging/komble.desktop` unchanged (`Exec=komble %F`, `Icon=komble`, the three AppImage
+  MIME types, `StartupWMClass=komble`); only its comment's "lib.rs (openable_path)" becomes
+  `services/drop.rs`.
+
+**Callers that must keep working** (none changes; check each on the VM after the switch)
+
+| caller | what it does |
+|---|---|
+| ewe shell (`Globals.qml`, `Bar.qml`, `AppChooser.qml`, `AppStore.qml`, `Shell.qml`, `IpcHub.qml`) | `command -v komble`; `focusAppWindow(["komble"])` / `focusWindowByClass("komble")` / `markLaunch("komble")` (app id); `komble`, `komble --updates`, `komble --search=<q>`, `komble --<page>` (an unknown page ignored); the dock pin `komble.desktop` |
+| ewe packaging | `warmup.sh` pre-reads `/usr/bin/komble`; the PKGBUILD depends on `komble-arch`; `ewe-setup` makes `komble.desktop` the AppImage default; `ewe.install`'s gnome-software stand-in runs `komble --search` |
+| ewe Settings | `addons.rs`: `/usr/bin/komble --addons`, `--options=<id>`; `language.rs`: `/usr/bin/komble --search=<pkg>` |
+| ewe-apps (Files) | `komble` on PATH: `komble <file>` (Install with Komble: `.AppImage` → the wizard, `.pkg.tar.*` → the AUR page), `komble` (Get apps…), the file picker's "Find an app in Komble…" |
+| ewe Mobile | `/usr/bin/komble --search=…` |
+| Shaun (ewe-companion) | `komble --updates / --plugins / --settings / --search=… / --options=…` |
+| eep | `system.rs` takes a `komble-*.desktop` entry for an AppImage (appimage.rs keeps that name) |
+| ewe-os | `sync-curated.sh` copies `src/lib/curated.js`; the helper writes `install-picks.json` For you reads |
+| ewe-repo | `publish.yml` downloads `komble-arch`'s release `*.pkg.tar.zst` (the name stays) |
+
+Files on disk (`io.github.komble.arch`: settings.json, registry.json, packages.json, the caches),
+the polkit action and helper, `ewe-conf` writes and the shell pokes are komble-core's and do not
+change.
 
 ## Status
 
@@ -659,3 +858,46 @@ app a drag hovers. Always a copy: the file stays where it was.
     `switch(..)` with an accessible name only; a ghost danger button (Remove at rest: built with
     `Button::custom`); a colour field (`#rrggbb`, swatch, picker); a full-width button with its
     label at the start (`.folder-btn`); `text_field(..).on_blur(..)`.
+- 2026-12-06: **phase 3 — the merge** on `int/komble-phase2` (off `feat/komble-libewe`; libewe
+  patched locally with the menu-row centring fix, `.cargo/` and the lock lines it causes never
+  committed). The four slices merged in order — ops, installed, aur, plugins — one commit each,
+  then one ops for every page:
+  - **No shim left**: Installed's and Updates' calls are `Op`s (`Op::Then` for the run's next
+    step); ops gained `InstallFirstParty`, `UpdateEwe` ("needs-terminal" →
+    `updates::Msg::DesktopFailed(true)`, any failed desktop step drops the others),
+    `UpdateEweInTerminal`, `InstallPacmanContrib`, `InstallFuse2`, `AurBuild`, `InstallFile`,
+    `InstallLocalAppImage`, `InstallPlugin`; a page's own transaction answers as its message
+    (`Back`: `AurMsg::Built`, `AurMsg::LocalInstalled`, `WizardMsg::Installed`,
+    `plugins::Msg::Ran`, `settings::Msg::FuseDone`).
+  - **One copy of each state**: `store.restart_need` (Updates' `restart` and its own
+    `restart_state` read went; Updates opens with `Op::RestartState`), `store.removing`,
+    `store.fixing` (Installed's copies went), Updates' `ewe_log` and the AUR page's log and
+    queue (ops' `build_log`, `ewe_log`, `aur_review`, `aur_queue` went), `app.prefs.saved` for
+    the token, the AppImage folder and the notification switch (`app.github_token`, the start's
+    second settings.json read and the per-job reads went).
+  - **One review path** (`view::aur::review(app, pkg, queue)` from `Op::Review`, an AUR pick,
+    an AUR card); **one toast helper** (`Komble::say`; aur's `success/danger/info`, plugins'
+    `say` and the bare libewe toasts went); **one set of page parts** (`view/parts.rs`: For
+    you's, Plugins', the AUR page's and Installed's copies went); **the layers** page → app
+    page → ops' dialogs → wizard + drop zone → plugin sheet → toasts, the root sized for
+    `--shot-width` last; Esc closes the top one; events to Updates, the AUR page, the wizard
+    and ops. The placeholder page went (every page is ported).
+  - **Parity**: all 115 scenes (both themes, the 700/560 px ones; 206 shots) side by side with
+    the union of the references, every scene looked at in dark and the layered ones in light;
+    before that each merged shot was diffed against its slice's own: identical but for the
+    unified toasts and four merge regressions, fixed (the narrow drop zone and wizard spread
+    over 1280 px; plugins-none and settings-end not scrolled; the ops' Updates scenes over an
+    empty Updates; the demo's eep count with eep down).
+  - **Flows** (`tests/flows.rs`, every task driven): an AppImage from Discover with its
+    progress on the card and the app page, then listed by Installed; Update all through ops then
+    a check; an AUR review then build; a dropped AppImage through the wizard; a plugin from ewe
+    with its packages first; a system upgrade asking for a restart (the dialog once, the alert
+    kept); the window closed mid-install, a second launch reopening on its page.
+  - **Tests**: komble-core 80 (1 ignored), the app's unit tests 54, UI and flow tests 90 (aur 9,
+    flows 7, installed 28, ops 17, plugins 17 + 1 end to end, ui 11); clippy `-D warnings`,
+    fmt, the token lint (48 files) clean.
+  - **Measured** ("Measured (phase 3)"): painted 165 ms vs 717 ms, 57.9 MB vs 389.8 MB PSS,
+    71.5 MB vs 465.8 MB after every page; the catalogue's easy wins took 7.9 MB.
+  - **Next**: "Phase 4: the switch" (its checklist), only when the owner says; before it the
+    libewe fix upstream and a VM pass with the real back end (no real transaction has run).
+    Nothing is pushed or released.
