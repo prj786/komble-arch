@@ -9,6 +9,7 @@ Terminal=false
 Categories=System;PackageManager;Utility;
 Keywords=package;install;software;store;pacman;aur;appimage;
 # Double-clicking an .AppImage (or a built pacman package) opens the install
-# flow — the argv is handled in lib.rs (openable_path).
+# flow — the argv is read in app/src/services/launch.rs, the file checked in
+# app/src/services/drop.rs.
 MimeType=application/vnd.appimage;application/x-iso9660-appimage;application/x-appimage;
 StartupWMClass=komble

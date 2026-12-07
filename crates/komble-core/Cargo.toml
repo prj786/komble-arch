@@ -1,12 +1,12 @@
 [package]
 name = "komble-core"
-version = "0.28.0-beta"
+version = "0.29.0-beta"
 description = "Komble's back end — pacman, the AUR, AppImages, eep, plugins — with no UI toolkit in it"
 authors = ["scubba"]
 license = "MIT"
 edition = "2021"
 
-# The Tauri app (src-tauri) and the libewe app (app/) both build on this crate.
+# The app (app/, on libewe) builds on this crate.
 # Nothing here knows a window: events leave through `Ctx`'s callback.
 [dependencies]
 # the "updates are ready" notification (notify.rs). tokio, one executor

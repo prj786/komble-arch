@@ -1,10 +1,9 @@
-# The native side of Komble: the Tauri-free back end and the libewe app.
-# src-tauri (the Tauri build, until the switch) is its own package with its own
-# lock and target: the Tauri CLI, the PKGBUILD and CI build it from there.
+# Komble: the back end (crates/komble-core, no UI toolkit in it) and the app on
+# libewe (app/, the `komble` binary). Native since 0.29; until 0.28 it was a
+# Tauri + Svelte app (the last one is the tag `tauri-final`).
 [workspace]
 resolver = "2"
 members = ["crates/komble-core", "app"]
-exclude = ["src-tauri"]
 
 # iced's software renderer with libewe's fixes (the clip mask filled once per
 # clip, a shadow clipped to the damage, damage regions merged): libewe carries
@@ -12,7 +11,7 @@ exclude = ["src-tauri"]
 # patches it the same way until iced ships the fixes. The rev is the one
 # app/Cargo.toml pins for libewe (ewe Files does the same).
 [patch.crates-io]
-iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "60830c325c3b17438c210daee5a537fb5f70fb68" }
+iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "b5d53c629f1a5dabdadae829c9ab348b82307a0f" }
 
 [profile.release]
 codegen-units = 1

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Every --shot scene of the libewe build, in Ewe Dark and Ewe Light, into one
-# folder — the same names scripts/mock-shots.sh gives the old page's
-# reference shots, so the two can be put side by side (scripts/side.py).
+# Every --shot scene of the app, in Ewe Dark and Ewe Light, into one folder —
+# the same names the Tauri page's reference shots had (scripts/mock-shots.sh at
+# the tag `tauri-final`), so two sets can be put side by side (scripts/side.py:
+# an older build's shots as ref/, this one's as new/).
 #
 #   scripts/shots.sh <binary> <folder> [scene…]
 #

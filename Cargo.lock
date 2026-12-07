@@ -1060,7 +1060,7 @@ dependencies = [
 [[package]]
 name = "ewe-desktop"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/prj786/libewe?rev=60830c325c3b17438c210daee5a537fb5f70fb68#60830c325c3b17438c210daee5a537fb5f70fb68"
+source = "git+https://github.com/prj786/libewe?rev=b5d53c629f1a5dabdadae829c9ab348b82307a0f#b5d53c629f1a5dabdadae829c9ab348b82307a0f"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -1078,7 +1078,7 @@ dependencies = [
 [[package]]
 name = "ewe-tokens"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/prj786/libewe?rev=60830c325c3b17438c210daee5a537fb5f70fb68#60830c325c3b17438c210daee5a537fb5f70fb68"
+source = "git+https://github.com/prj786/libewe?rev=b5d53c629f1a5dabdadae829c9ab348b82307a0f#b5d53c629f1a5dabdadae829c9ab348b82307a0f"
 dependencies = [
  "notify",
  "serde",
@@ -1882,7 +1882,7 @@ dependencies = [
 [[package]]
 name = "iced_tiny_skia"
 version = "0.14.1"
-source = "git+https://github.com/prj786/libewe?rev=60830c325c3b17438c210daee5a537fb5f70fb68#60830c325c3b17438c210daee5a537fb5f70fb68"
+source = "git+https://github.com/prj786/libewe?rev=b5d53c629f1a5dabdadae829c9ab348b82307a0f#b5d53c629f1a5dabdadae829c9ab348b82307a0f"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -2353,23 +2353,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
-name = "komble-core"
-version = "0.28.0-beta"
-dependencies = [
- "anyhow",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml",
- "zbus",
-]
-
-[[package]]
-name = "komble-next"
-version = "0.28.0-beta"
+name = "komble"
+version = "0.29.0-beta"
 dependencies = [
  "base64 0.22.1",
  "iced_runtime",
@@ -2382,6 +2367,21 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "komble-core"
+version = "0.29.0-beta"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "zbus",
 ]
 
 [[package]]
@@ -2440,7 +2440,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "libewe"
 version = "0.1.0-alpha.1"
-source = "git+https://github.com/prj786/libewe?rev=60830c325c3b17438c210daee5a537fb5f70fb68#60830c325c3b17438c210daee5a537fb5f70fb68"
+source = "git+https://github.com/prj786/libewe?rev=b5d53c629f1a5dabdadae829c9ab348b82307a0f#b5d53c629f1a5dabdadae829c9ab348b82307a0f"
 dependencies = [
  "ewe-desktop",
  "ewe-tokens",

@@ -711,9 +711,9 @@ fn asks_details(item: &Item) -> bool {
 
 impl App for Komble {
     type Message = Message;
-    /// `komble` at the switch; beside the Tauri build it must not take the
-    /// installed Komble's bus name, app id or window class.
-    const ID: &'static str = "komble-next";
+    /// The Wayland app id (`StartupWMClass=komble`, which the shell focuses
+    /// by) and the single-instance bus name `org.ewe.komble`.
+    const ID: &'static str = "komble";
     const NAME: &'static str = "Komble";
     const VERSION: &'static str = VERSION;
 

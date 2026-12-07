@@ -2,6 +2,10 @@
 
 Owner, 2026-12-06: "start doing same for sync and komble. same libewe builds".
 
+**Switched in 0.29.0-beta (2026-12-07):** `komble` is the libewe app; src-tauri and the Svelte
+page are gone (their last commit is the tag `tauri-final`). The sections below are the port's
+record; "Status" has the switch.
+
 Komble (`komble`, package `komble-arch`) leaves Tauri + WebKitGTK + Svelte and becomes a native
 Rust app on **libewe** (ewe's iced 0.14 toolkit, `github.com/prj786/libewe`, RFC-014) — the way
 ewe Files was ported (`ewe-apps/docs/FILES-LIBEWE.md`, shipped in ewe-apps 0.8.0-beta). The Rust
@@ -27,7 +31,7 @@ back end stays; the page (`src/App.svelte`, `src/lib/components/*.svelte`, `app.
 3. **Same contracts.** Binary `komble`, app id / `StartupWMClass` `komble`, the same desktop
    entry, every launch flag, single instance, the same files on disk, the same polkit action and
    helper, the same `ewe-conf` writes. Nothing in ewe, the shell or other apps changes. The
-   inventory is below; until the switch the new binary is `komble-next` so it never takes the
+   inventory is below; until the switch the new binary was `komble-next` so it never took the
    installed Komble's name.
 
 ## The contract inventory (who calls Komble, what it reads and writes)
@@ -108,13 +112,12 @@ crates/komble-core  komble-core: the back end, no UI toolkit. Moved out of src-t
                     de, picks, needs, registry, system, notify, util; new: ctx (folders + events),
                     store (tauri-plugin-store's files), rt (a tokio runtime when the caller has
                     none), launch (the flags, shared by both builds).
-src-tauri           the Tauri build until the switch: commands.rs wraps every core function under
-                    its old command name and parameters (the page invokes them); lib.rs manages
-                    the Ctx (Tauri's dirs, events → app.emit).
-app/                the libewe app: package and binary `komble-next` (App::ID "komble-next") until
-                    the switch, then `komble`. libewe pinned by rev 60830c325c3b… (both lines).
-scripts/            shot.sh, shots.sh, side.py (the new app), mock-shot.py, mock-shots.sh (the old
-                    page's reference shots), measure.sh (start-up + memory of either).
+app/                the libewe app: package and binary `komble` (App::ID "komble"; it was
+                    `komble-next` until the switch). libewe pinned by rev (both lines + the
+                    workspace's iced_tiny_skia patch): b5d53c629f1a… since the switch.
+scripts/            shot.sh, shots.sh, side.py, measure.sh (start-up + memory of any build);
+                    mock-shot.py and mock-shots.sh (the Tauri page's reference shots) went with
+                    the page — at `tauri-final`. src-tauri (the Tauri build) went at the switch.
 ```
 
 ## What is new underneath
@@ -143,7 +146,7 @@ scripts/            shot.sh, shots.sh, side.py (the new app), mock-shot.py, mock
 | 1 | foundation: komble-core split (Tauri build still on top of it), the libewe app skeleton `komble-next` — window, rail, Discover (search, sources, categories/repositories, Popular, the virtual grid, skeleton, every empty/error state), For you (picks, banner, missing, installed, empty states), the app page (details, release, package info, needs, links), icons, live theme, single instance, launch flags, `--version`, `--shot=` scenes, tests | agent (Opus), 2026-12-06 |
 | 2 | in parallel on branches off phase 1 (the split is below, "Phase 2"): **ops** (installs, removals, updates, progress, the Working guard and window-close behaviour, toasts, the conflict and restart dialogs, notifications, shell pokes); **installed + updates**; **AUR + wizard + drops** (the PKGBUILD review, makepkg log, local packages, the AppImage wizard, drag and drop, `komble <file>`); **plugins + settings**; **words** (the catalogue: every string through `tr!`, English verbatim, Georgian drafts) | agents |
 | 3 | merge (`int/komble-phase2`): the four slices in one app, one ops for every page, parity shots of every scene in both themes beside 0.28.0, flows across pages, measurements, the switch checklist ("Phase 4"); PKGBUILD + CI wait for the switch | lead (Opus), 2026-12-06 |
-| 4 | the switch: src-tauri and the Svelte page removed (`src/lib/curated.js` stays), `app/` built as `komble` with App::ID `komble`, release — only when the owner says | lead |
+| 4 | the switch: src-tauri and the Svelte page removed (`src/lib/curated.js` stays), `app/` built as `komble` with App::ID `komble`, release — owner 2026-12-07: "Switch Komble over and release it" | lead, 2026-12-07 (0.29.0-beta) |
 
 ## Architecture (merged, phase 3)
 
@@ -261,11 +264,12 @@ S=<scratch folder>      # holds theme-dark/ theme-light/ (XDG_CONFIG_HOMEs) ref/
 for v in dark light; do mkdir -p $S/theme-$v/quickshell
   ../ewe/bin/ewe-theme build --conf /nonexistent --scheme ewe-$v \
     --json $S/theme-$v/quickshell/theme-tokens.json --css /dev/null; done
-# the old page (Komble 0.28.0) from the dev mock in WebKitGTK, headless — see mock-shots.sh
+# the old page (Komble 0.28.0) from the dev mock in WebKitGTK, headless — mock-shots.sh at
+# the tag `tauri-final` (since the switch: an older build's shots.sh output as ref/ instead)
 scripts/mock-shots.sh $S/ref
-# the new app: every --shot scene in both themes (the eep icons from the dev mock's folder)
-cargo build --profile fast -p komble-next
-KOMBLE_DEMO_ICONS=.dev-mock/eep/icons scripts/shots.sh target/fast/komble-next $S
+# the app: every --shot scene in both themes (the eep icons from the dev mock's folder)
+cargo build --profile fast -p komble
+KOMBLE_DEMO_ICONS=.dev-mock/eep/icons scripts/shots.sh target/fast/komble $S
 python3 -I scripts/side.py $S            # $S/side/<scene>-<theme>.png: old | new
 ```
 
@@ -679,7 +683,7 @@ wizard's words say so).
 - `view::window` (both changed it): shell → app page → ops' dialogs → the wizard and the
   drop zone → the toasts on top.
 
-## Phase 4: the switch — what changes (not done; only when the owner says)
+## Phase 4: the switch — what changes (done 2026-12-07, 0.29.0-beta)
 
 The merged app is `komble-next` beside the Tauri build. The switch makes it `komble` in the
 same package (`komble-arch`), with the same contracts (the inventory above). In order:

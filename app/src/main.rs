@@ -1,4 +1,4 @@
-//! Komble on libewe. `komble-next --version` prints JSON; the launch flags are
+//! Komble on libewe. `komble --version` prints JSON; the launch flags are
 //! komble-core's (`--updates`, `--settings`, `--addons`/`--plugins`,
 //! `--options=<id>`, `--search=<words>`, a file to install) and
 //! `--shot=<scene>` for screenshots (docs/KOMBLE-LIBEWE.md).

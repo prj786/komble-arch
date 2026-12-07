@@ -1,5 +1,5 @@
 //! komble-core — Komble's back end, with no UI toolkit in it. The Tauri app
-//! (`src-tauri`) and the libewe app (`app/`) both build on it.
+//! (`src-tauri`, until 0.28) and now the libewe app (`app/`) build on it.
 //!
 //! - [`catalog`] — the AM AppImage catalog and GitHub releases, cached.
 //! - [`appimage`] — AppImage installs, removals, updates, the run dirs, the

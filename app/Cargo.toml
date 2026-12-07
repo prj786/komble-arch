@@ -1,25 +1,24 @@
 [package]
-name = "komble-next"
-version = "0.28.0-beta"
+name = "komble"
+version = "0.29.0-beta"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/prj786/komble-arch"
 rust-version = "1.88"
-description = "Komble — the ewe desktop's app store — on libewe (built beside the Tauri app until the switch)"
+description = "Komble — the ewe desktop's app store — on libewe"
 
 [lib]
 name = "komble"
 path = "src/lib.rs"
 
-# Until the switch the binary is `komble-next` (App::ID): it never takes the
-# installed Komble's name, single-instance bus name or window class. At the
-# switch it becomes `komble` (docs/KOMBLE-LIBEWE.md, phase 4).
+# `komble`: the binary, App::ID, the Wayland app id (the shell focuses
+# StartupWMClass=komble) and the single-instance bus name org.ewe.komble.
 [[bin]]
-name = "komble-next"
+name = "komble"
 path = "src/main.rs"
 
 [dependencies]
-libewe = { git = "https://github.com/prj786/libewe", rev = "60830c325c3b17438c210daee5a537fb5f70fb68" }
+libewe = { git = "https://github.com/prj786/libewe", rev = "b5d53c629f1a5dabdadae829c9ab348b82307a0f" }
 komble-core = { path = "../crates/komble-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -34,7 +33,7 @@ resvg = "0.45"
 base64 = "0.22"
 
 [dev-dependencies]
-libewe = { git = "https://github.com/prj786/libewe", rev = "60830c325c3b17438c210daee5a537fb5f70fb68", features = ["test-utils"] }
+libewe = { git = "https://github.com/prj786/libewe", rev = "b5d53c629f1a5dabdadae829c9ab348b82307a0f", features = ["test-utils"] }
 tempfile = "3"
 # tests/flows.rs drives the tasks `update` returns (iced's own task streams)
 iced_runtime = "0.14"
