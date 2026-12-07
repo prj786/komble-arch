@@ -1,9 +1,10 @@
 node_modules/
-dist/
-src-tauri/target/
-src-tauri/gen/
 
 # makepkg output
 pkg/
 *.pkg.tar.*
 *.tar.gz
+
+# the native workspace (crates/komble-core, app)
+/target/
+__pycache__/

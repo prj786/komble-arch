@@ -3,8 +3,10 @@
 A compact app store for **Arch Linux** — your repositories, the **AUR**, and
 **AppImages**, in one window.
 
-Built with **Tauri v2** (Rust) + **Svelte 5 + Tailwind 4**, so it ships as a
-small native binary rather than a browser in a trenchcoat.
+Native Rust, drawn with [libewe](https://github.com/prj786/libewe) — ewe's
+toolkit on iced — since 0.29: one binary, painted in ~150 ms, ~60 MB of
+memory. Until 0.28 it was a Tauri + Svelte app (the tag `tauri-final` is its
+last commit; `docs/KOMBLE-LIBEWE.md` is the port).
 
 > This is the Arch build. It shares its AppImage half with an earlier
 > Debian-targeted version, but everything that touches packaging is rewritten —
@@ -13,8 +15,8 @@ small native binary rather than a browser in a trenchcoat.
 
 ## Status
 
-**Early.** The frontend builds and the Rust type-checks, but this has not yet
-been run against a live pacman. Treat it as a working skeleton.
+The ewe desktop's app store, served from the `[ewe]` pacman repository as
+`komble-arch` (ewe depends on it). Beta, like the rest of ewe.
 
 ## What it does
 
@@ -37,7 +39,7 @@ been run against a live pacman. Treat it as a working skeleton.
   `<Name>.eep` folder each, delivered from Arch's repositories (`arch`), the
   makers' AppImage or the Nix cache. They show in Discover (source "eep"),
   Installed and Updates; install, update and remove run `eep`, which asks
-  for the password itself through polkit (`src-tauri/src/eep.rs`). An app
+  for the password itself through polkit (`crates/komble-core/src/eep.rs`). An app
   of eep's catalog found anywhere else goes through eep too: a repository
   package eep lists as an `arch` app is `eep install <id>`, not `pacman -S`;
   an AppImage is `eep install` when eep has the app, else Komble's download
@@ -50,8 +52,8 @@ been run against a live pacman. Treat it as a working skeleton.
   (`{"ok":false,"error":…}` is the failure, never the exit status); the
   progress bar is eep's activity file (`$XDG_RUNTIME_DIR/eep/activity.json`),
   and the update count is `eep updates --count`. Without eep none of it
-  shows and nothing is spawned. Mock: `dev-mock.html` (`?noeep`,
-  `?eepdown`, `?eepfail=install`).
+  shows and nothing is spawned. Scenes: `--shot=discover-eep`,
+  `discover-eepdown`, `discover-noeep`.
 - **Installed** — every app on the computer, the way ewe Files shows
   `/Applications`: a grid of icons with the name under each and one quiet
   line (Comes with ewe, eep, AppImage, Repository, AUR, Steam, Added by
@@ -59,7 +61,7 @@ been run against a live pacman. Treat it as a working skeleton.
   own apps and every app eep found (pacman's, AppImages, Steam games, the
   person's own launcher entries) — each with the icon embedded in its card
   (`icon_type` + `icon_data`; a folder card's `card.toml`), read by
-  `eep_apps` in `src-tauri/src/eep.rs`. A click starts the app (`eep run
+  `eep_apps` in `crates/komble-core/src/eep.rs`. A click starts the app (`eep run
   <id>`, what its launcher entry runs; eep's own words when it can't). ⋯ and
   a right-click offer Open and Remove, which takes two presses and goes the
   way that app came: eep's own apps through `eep remove`, an AppImage
@@ -70,8 +72,8 @@ been run against a live pacman. Treat it as a working skeleton.
   installed that have no app of their own (libraries, command-line tools)
   stay a list under the grid, "Other packages". Without eep, or when eep
   can't list Applications, the page keeps its four lists (ewe apps, eep
-  apps, AppImages, packages). Mock: `dev-mock.html?pane=Installed`
-  (`&noeep`, `&nocards`, `&eepfail=start`).
+  apps, AppImages, packages). Scenes: `--shot=installed`, `installed-nocards`,
+  `installed-menu`.
 - **Updates** — repo, AUR, AppImage and eep updates in one view. The bar's
   update indicator is the desktop's own (it counts with `checkupdates`
   whether or not Komble runs); Komble pokes it after every transaction.
@@ -97,7 +99,7 @@ been run against a live pacman. Treat it as a working skeleton.
   rail counts them and Komble opens on For you while any wait (unless it was
   started for something else). An installed pick leaves the file on the next
   read, a dismissed one at once, the last one takes the file with it. The
-  format, tiny on purpose (`src-tauri/src/picks.rs`):
+  format, tiny on purpose (`crates/komble-core/src/picks.rs`):
 
   ```json
   {"version": 1, "at": "2026-11-21T12:00:00Z",
@@ -109,7 +111,8 @@ been run against a live pacman. Treat it as a working skeleton.
   `source` is `aur`, `appimage` (the AM slug the curated list uses) or `repo`;
   names, lines and icons come from the curated list (a name it no longer has
   shows as itself). Komble only removes entries; the installer's helper (verb
-  `apps`) writes the file. Mock: `dev-mock.html?picks` (`&nomanifest`).
+  `apps`) writes the file. Scenes: `--shot=foryou-picks`,
+  `foryou-picks-nomanifest`.
 
 ## Four things Arch forced, which are not stylistic choices
 
@@ -159,36 +162,39 @@ The manifest write (`ewe-conf set --no-hooks apps.installed`) runs as the
 user, after the privileged step has returned, and is the only thing Komble
 writes outside its own registry — no account, no network, no secrets.
 
-Without the helper installed (e.g. `npm run tauri dev`), Komble falls back to
+Without the helper installed (e.g. `cargo run -p komble`), Komble falls back to
 `pkexec pacman …` with a fixed argv — correct, but one auth prompt per action
 instead of one per session.
 
 ## Build
 
 ```bash
-npm install
-npm run tauri dev        # development
-npm run tauri build      # release binary
+cargo run -p komble                       # development (the real back end)
+cargo run -p komble -- --shot=discover    # a scene on demo data: nothing installed
+cargo build --release --locked -p komble  # target/release/komble
+cargo test --workspace                    # the UI tests need no display
 ```
 
-Build dependencies: `rust`, `nodejs`, `npm`, `webkit2gtk-4.1`, `gtk3`,
-`libayatana-appindicator`.
+Build dependencies: `rust`, `git` (libewe is a git dependency). libewe opens
+Wayland and xkbcommon at run time, so nothing else is needed to build.
+`scripts/shots.sh` shoots every `--shot` scene in both themes in a headless
+cage; `scripts/measure.sh` measures start-up and memory.
 
 ## Install
 
-Tauri v2 has no pacman bundler, so the `PKGBUILD` is the packaging path — it
-also installs the polkit policy and the helper, which the Debian build carried
-inside its `.deb`.
+The `PKGBUILD` is the packaging path — it also installs the polkit policy and
+the helper, which the Debian build carried inside its `.deb`.
 
 ```bash
 makepkg -si
 ```
 
-Runtime optional dependencies, all degraded gracefully:
+`pacman-contrib` and `fakeroot` are dependencies: `checkupdates` is the only
+safe way to ask for updates, and it needs both. Optional, all degraded
+gracefully:
 
 | Package | Without it |
 |---|---|
-| `pacman-contrib` | no update checking (`checkupdates` is the only safe way to ask) |
 | `expac` | package list still works, but with no descriptions |
 | `base-devel`, `git` | AUR builds unavailable |
 | `fuse2` | only AppImages that refuse to unpack fail to launch (the rest run from their unpacked copy) |
@@ -196,12 +202,15 @@ Runtime optional dependencies, all degraded gracefully:
 ## Layout
 
 ```
-src/                  Svelte frontend (views in src/lib/components)
-src-tauri/src/        lib.rs (the window, routes, setup), pacman.rs (repos + AUR),
+crates/komble-core/   the back end, no UI toolkit: pacman.rs (repos + AUR),
                       catalog.rs + appimage.rs (shared with the Debian build),
-                      system.rs, registry.rs, util.rs, picks.rs (apps picked
-                      in the ewe installer), eep.rs (eep apps, through eep)
-packaging/            komble-helper, polkit policy, .desktop
+                      system.rs, registry.rs, picks.rs (apps picked in the
+                      ewe installer), eep.rs (eep apps, through eep), plugins.rs
+app/src/              the app on libewe: app.rs (the window, routes), ops.rs
+                      (every install, update and removal), model/ (state per
+                      page), view/ (drawing), services/ (launch, drops, icons)
+src/lib/curated.js    the curated "Popular" list — ewe-os copies this exact path
+packaging/            komble-helper, polkit policy, .desktop, icons
 PKGBUILD              how this is actually installed
 ```
 

@@ -18,7 +18,6 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 
 const { curatedCategories } = await import(join(root, "src/lib/curated.js"));
-const { ICONS } = await import(join(root, "src/lib/components/ui/icons.js"));
 
 const AM_ICON = "https://raw.githubusercontent.com/Portable-Linux-Apps/Portable-Linux-Apps.github.io/main/icons/";
 const AM_SCRIPT = "https://raw.githubusercontent.com/ivan-hc/AM/main/programs/x86_64/";
@@ -78,10 +77,8 @@ for (const cat of curatedCategories) {
     failures.push("category id");
   }
   seenCat.add(cat.id);
-  if (!(cat.icon in ICONS)) {
-    report(false, `category ${cat.id}`, `icon "${cat.icon}" is not in icons.js`);
-    failures.push("icon");
-  }
+  // a category's icon is a glyph name the app knows: the Rust test
+  // `every_category_glyph_is_known` (app/src/model/curated.rs) checks that
 
   for (const app of cat.apps) {
     total += 1;
