@@ -766,6 +766,31 @@ change.
 
 ## Status
 
+- 2026-12-07: **the switch, 0.29.0-beta** (the owner: "Switch Komble over and release it, with
+  the four fixes"). On `feat/libewe-switch` off `komble/vm-fixes`: the four VM-pass fixes;
+  `komble-next` → `komble` (package, binary, App::ID; bus name `org.ewe.komble`); libewe pinned
+  to main `b5d53c6` (the menu-row fix upstream, no local patch); src-tauri, the Svelte page, the
+  dev mock and its shot scripts removed (tag `tauri-final` = `e1dce6f`, the last commit with
+  them); `src/lib/curated.js` kept; PKGBUILD, release.yml and ci.yml native (Phase 4 above);
+  README rewritten where it described the Tauri build. **Checks**: fmt, clippy `-D warnings`,
+  239 tests, the token lint (48 files); all 206 shots of the reviewed build (`komble/vm-fixes`
+  with the local libewe patch) against the switched build (libewe main): identical but for the
+  version line, spinner/progress frames — and LM Studio's For you icon, which showed Spotify's
+  in the old run: **the icon disk cache's race** (every download wrote `.{pid}.tmp`; two
+  finishing together renamed one's bytes under the other's name, kept from then on) — fixed,
+  `tmp_name()` per download, a test that fails on the old name. The package built by
+  `makepkg` in a clean `archlinux:base-devel` container as release.yml does (8.0 MB; the same
+  files as 0.28 plus the Geist and Lucide licences; depends wayland, libxkbcommon, polkit,
+  pacman, pacman-contrib, fakeroot). **On a VM** (an overlay of the ewe-os 0.18 install,
+  `~/vm/komble-switch`, no base-devel): before, `checkupdates` stopped with "Cannot find the
+  fakeroot binary" and the bar showed no count; `pacman -U` of the package pulled `fakeroot`;
+  then `checkupdates` 65 updates, the bar's `updates-check.sh` `{"repo":65}` and its 9+ badge,
+  `komble --updates` "65 updates available" (ewe 0.51 → 0.55.1 listed, Komble up to date);
+  `komble --version` JSON; one window, class `komble`, the bar's app chip; a second
+  `komble --search=gimp` lands in the first (one process on `org.ewe.komble`); `--plugins`;
+  `xdg-mime` AppImage default `komble.desktop`; closing the window ends the process.
+  Still open from the VM pass: the conflict dialog's long button, "up to date" when the repo
+  check failed, a pkgrel-only update's label, the AUR review card's place, All's ranking.
 - 2026-12-06: **the VM pass** (the owner: "do the komble vm pass"), an overlay of the installed
   ewe-os 0.18 disk (`~/vm/komble-pass/`, screens and logs there): Discover/search/Installed on
   real data; Update all with a real `-Syu` of 60 packages (linux 7.3.7, ewe 0.55, komble-arch
