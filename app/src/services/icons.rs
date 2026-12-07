@@ -22,6 +22,7 @@ use std::collections::HashMap;
 #[cfg(test)]
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
@@ -354,24 +355,38 @@ async fn bytes_of(src: &str, cache: Option<&Path>) -> Option<Vec<u8>> {
     .await;
     if let (Some(d), Some(hit), Some(miss)) = (dir, hit, miss) {
         let keep = got.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            let _ = std::fs::create_dir_all(&d);
-            match keep {
-                Some(b) => {
-                    let tmp = d.join(format!(".{}.tmp", std::process::id()));
-                    if std::fs::write(&tmp, b).is_ok() {
-                        let _ = std::fs::rename(&tmp, &hit);
-                    }
-                    let _ = std::fs::remove_file(&miss);
-                }
-                None => {
-                    let _ = std::fs::write(&miss, b"");
-                }
-            }
-        })
-        .await;
+        let _ = tokio::task::spawn_blocking(move || keep_on_disk(&d, &hit, &miss, keep.as_deref()))
+            .await;
     }
     got
+}
+
+/// A download's outcome in the disk cache: the bytes under the address's
+/// name (written aside, then renamed into place), or a miss marker.
+fn keep_on_disk(dir: &Path, hit: &Path, miss: &Path, got: Option<&[u8]>) {
+    let _ = std::fs::create_dir_all(dir);
+    match got {
+        Some(b) => {
+            let tmp = dir.join(tmp_name());
+            if std::fs::write(&tmp, b).is_ok() {
+                let _ = std::fs::rename(&tmp, hit);
+            }
+            let _ = std::fs::remove_file(miss);
+        }
+        None => {
+            let _ = std::fs::write(miss, b"");
+        }
+    }
+}
+
+/// A half-written download's name, its own for every download: with one
+/// `.{pid}.tmp` for all of them, two finishing at once renamed one's bytes
+/// into the other's place, and the cache kept Spotify's icon as LM Studio's.
+/// Starts with `.` and ends in `.tmp`, as [`prune`] looks for.
+fn tmp_name() -> String {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    format!(".{}.{n}.tmp", std::process::id())
 }
 
 /// Keep the disk cache (`<cache>/icons`) in bounds: `.miss` markers older
@@ -559,6 +574,43 @@ mod tests {
         // within bounds: nothing more goes; a missing folder is no error
         assert_eq!(prune(dir.path(), 250, now), 0);
         assert_eq!(prune(&dir.path().join("none"), 0, now), 0);
+    }
+
+    #[test]
+    fn downloads_finishing_at_once_each_keep_their_own_bytes() {
+        let (a, b) = (tmp_name(), tmp_name());
+        assert_ne!(a, b);
+        assert!(a.starts_with('.') && a.ends_with(".tmp"));
+        let dir = tempfile::tempdir().unwrap();
+        for round in 0..20 {
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(FETCHES));
+            let hands: Vec<_> = (0..FETCHES)
+                .map(|i| {
+                    let (d, barrier) = (dir.path().to_path_buf(), barrier.clone());
+                    std::thread::spawn(move || {
+                        let name = format!("{round}-{i}");
+                        let bytes = vec![i as u8; 64 * 1024];
+                        barrier.wait();
+                        keep_on_disk(
+                            &d,
+                            &d.join(&name),
+                            &d.join(format!("{name}.miss")),
+                            Some(&bytes),
+                        );
+                    })
+                })
+                .collect();
+            for h in hands {
+                h.join().unwrap();
+            }
+            for i in 0..FETCHES {
+                let got = std::fs::read(dir.path().join(format!("{round}-{i}"))).unwrap();
+                assert!(
+                    got.iter().all(|b| *b == i as u8),
+                    "round {round}: icon {i} holds another's bytes"
+                );
+            }
+        }
     }
 
     #[test]
