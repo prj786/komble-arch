@@ -104,7 +104,7 @@ fn tiles_sort_as_a_person_reads_names_and_say_how_they_go() {
     let names: Vec<&str> = tiles.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names[0], "Bluetooth Manager");
     let pos = |n: &str| names.iter().position(|x| *x == n).unwrap();
-    assert!(pos("ewe Browser") < pos("Firefox"), "case does not count");
+    assert!(pos("ewe Web") < pos("Firefox"), "case does not count");
     let by = |n: &str| tiles.iter().find(|t| t.name == n).unwrap();
     assert!(by("Komble").take_away.is_none(), "it comes with ewe");
     assert_eq!(by("Claude").take_away.as_ref().unwrap().word(), "Hide");

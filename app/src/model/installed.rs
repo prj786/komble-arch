@@ -1110,7 +1110,7 @@ pub fn demo_lists(d: &Demo) -> Lists {
             json!({ "pkg": "komble-arch", "summary": "The ewe desktop's software manager (this app)", "version": "0.20.3-beta" }),
             json!({ "pkg": "ewe-settings", "summary": "Settings for the ewe desktop — displays, input, theme, animations", "version": "0.20.0-beta" }),
             json!({ "pkg": "ewe-sync", "summary": "Your ewe account — the one file, your machines, your folders", "version": "0.15.1-beta" }),
-            json!({ "pkg": "ewe-browser", "summary": "The web, your files and your music in one window", "version": "0.7.0-beta" }),
+            json!({ "pkg": "ewe-mail", "summary": "Your mail — Gmail and any other account, in one inbox", "version": "0.2.0-beta" }),
         ])
     };
     // eep's installed apps (`eep list`)
@@ -1245,12 +1245,12 @@ fn demo_cards(d: &Demo, eep_av: &Value, appimages: &[AppImage]) -> Vec<Card> {
         "ewe-apps",
         "ewe-files.png",
     )));
-    out.push(pac(
-        "ewe-browser",
-        "ewe Browser",
-        "ewe-browser",
-        "ewe-browser.png",
-    ));
+    out.push(with_ewe(pac(
+        "ewe-web",
+        "ewe Web",
+        "ewe-web",
+        "ewe-web.png",
+    )));
     out.push(with_ewe(pac("kitty", "kitty", "kitty", "kitty.svg")));
     out.push(with_ewe(pac(
         "blueman-manager",

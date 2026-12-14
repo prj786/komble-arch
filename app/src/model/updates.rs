@@ -980,7 +980,7 @@ pub fn demo_check(d: &Demo) -> Checked {
             row("ewe-settings", "0.20.0-beta", "0.21.0-beta", true),
             row("ewe-sync", "0.15.1-beta", "0.15.1-beta", false),
             row("ewe-cast", "0.12.3-beta", "0.12.3-beta", false),
-            row("ewe-browser", "0.7.0-beta", "0.7.0-beta", false),
+            row("ewe-mail", "0.2.0-beta", "0.2.0-beta", false),
         ]
     };
     // eep's pending updates: the installed apps with one (.dev-mock/eep/updates.json)
