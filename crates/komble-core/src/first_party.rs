@@ -54,11 +54,6 @@ pub const DISCOVER: &[(&str, &str, &str)] = &[
         "Cast the ewe desktop to a TV — Miracast and Chromecast (daemon)",
     ),
     (
-        "ewe-browser",
-        "prj786/ewe-browser",
-        "The web, your files and your music in one window",
-    ),
-    (
         "ewe-mail",
         "prj786/ewe-mail",
         "Your mail — Gmail and any other account, in one inbox",
@@ -570,12 +565,18 @@ mod tests {
         // the package name, the name people read, a word of the summary
         assert!(m("ewe-settings", "ewe-sett"));
         assert!(m("ewe-settings", "ewe settings"));
-        assert!(m("ewe-browser", "browser"));
         assert!(m("ewe-sync", "account"));
         assert!(m("ewe-mail", "ewe mail"));
         assert!(m("ewe-mail", "gmail"));
         assert!(m("komble-arch", "software"));
         assert!(!m("ewe-cast", "passwords"));
         assert!(!m("ewe-cast", ""));
+    }
+
+    #[test]
+    fn the_retired_electron_browser_is_never_offered() {
+        // ewe 0.57.1 replaces ewe-browser and [ewe] no longer carries it:
+        // ewe Web (ewe-web, a dependency of ewe) is the browser
+        assert!(!DISCOVER.iter().any(|(p, _, _)| *p == "ewe-browser"));
     }
 }

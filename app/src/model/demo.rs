@@ -292,7 +292,7 @@ pub fn sections() -> Vec<(String, usize)> {
 
 /// `browse_packages` for `query`.
 pub fn browse(query: &str) -> (usize, Vec<Item>) {
-    let ewe = ["ewe", "settings", "sync", "browser", "cast", "komble"]
+    let ewe = ["ewe", "settings", "sync", "mail", "cast", "komble"]
         .iter()
         .any(|w| query.contains(w));
     let items = if ewe {
@@ -312,8 +312,8 @@ pub fn browse(query: &str) -> (usize, Vec<Item>) {
                 true,
             ),
             Item::from_package(
-                "ewe-browser",
-                "The web, your files and your music in one window",
+                "ewe-mail",
+                "Your mail — Gmail and any other account, in one inbox",
                 "ewe",
                 "",
                 false,

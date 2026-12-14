@@ -10,7 +10,7 @@ const FIRST_PARTY: &[(&str, &str)] = &[
     ("ewe-safe", "ewe Safe"),
     ("ewe-mobile", "ewe Mobile"),
     ("ewe-mail", "ewe Mail"),
-    ("ewe-browser", "ewe Browser"),
+    ("ewe-web", "ewe Web"),
     ("ewe-cast", "ewe Cast"),
     ("ewe-companion", "Shaun"),
 ];
@@ -29,6 +29,9 @@ mod tests {
     #[test]
     fn first_party_names() {
         assert_eq!(super::display_name("ewe-companion"), "Shaun");
+        assert_eq!(super::display_name("ewe-web"), "ewe Web");
+        // retired in ewe 0.57.1 (ewe replaces it): no name of its own
+        assert_eq!(super::display_name("ewe-browser"), "ewe-browser");
         assert_eq!(super::display_name("gimp"), "gimp");
     }
 }
