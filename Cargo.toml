@@ -9,9 +9,14 @@ members = ["crates/komble-core", "app"]
 # clip, a shadow clipped to the damage, damage regions merged): libewe carries
 # the patched crate in third_party/iced_tiny_skia, and every app on libewe
 # patches it the same way until iced ships the fixes. The rev is the one
-# app/Cargo.toml pins for libewe (ewe Files does the same).
+# app/Cargo.toml pins for libewe (ewe Files does the same). clipboard_wayland
+# (same rev): iced's text clipboard served by libewe's transfer worker, so the
+# app has ONE wl_data_device — Hyprland gives drags and the selection to a
+# client's first one only (libewe third_party/clipboard_wayland/README.ewe.md).
+# Required: libewe calls its set_backend, so without the line the app does not build.
 [patch.crates-io]
-iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "b5d53c629f1a5dabdadae829c9ab348b82307a0f" }
+iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1" }
+clipboard_wayland = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1" }
 
 [profile.release]
 codegen-units = 1
