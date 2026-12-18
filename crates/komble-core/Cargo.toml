@@ -1,6 +1,6 @@
 [package]
 name = "komble-core"
-version = "0.29.2-beta"
+version = "0.29.3-beta"
 description = "Komble's back end — pacman, the AUR, AppImages, eep, plugins — with no UI toolkit in it"
 authors = ["scubba"]
 license = "MIT"

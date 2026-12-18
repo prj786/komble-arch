@@ -39,7 +39,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use ewe::app::{Core, MAIN, WindowSpec};
+use ewe::app::Core;
 use ewe::iced::futures::SinkExt;
 use ewe::iced::futures::channel::mpsc::Sender;
 use ewe::iced::{Subscription, Task, window};
@@ -2422,18 +2422,19 @@ pub fn window_closed(app: &mut Komble, core: &Core) -> Task<Message> {
 /// the Tauri build's window was (Discover, or where the launch asks); with
 /// one, that one raised (the runtime raises the first window's id, which is
 /// gone once the window was made again).
+///
+/// The new window is the runtime's: libewe opens the main window for a second
+/// launch before `activate` (`Settings`' 1180 × 760, no minimum, not
+/// remembered). Asking for one more here made TWO Komble windows drawing the
+/// same view — every dialog in both (0.29.2 and before); `open_main_window`
+/// only opens one when none is on its way.
 pub fn reopen(app: &mut Komble, core: &Core) -> Task<Message> {
     if core.windows.is_empty() {
         app.ops.windowless = false;
         app.ops.lingering = false;
         app.page = Page::Discover;
         app.detail = None;
-        return core.open_window(
-            WindowSpec::new(MAIN)
-                .size(crate::app::WINDOW)
-                .min_size(None)
-                .remember(false),
-        );
+        return core.open_main_window();
     }
     match (core.window, core.windows.first()) {
         (Some(main), Some(w)) if !core.windows.iter().any(|x| x.id == main) => {
