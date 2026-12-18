@@ -15,8 +15,8 @@ members = ["crates/komble-core", "app"]
 # client's first one only (libewe third_party/clipboard_wayland/README.ewe.md).
 # Required: libewe calls its set_backend, so without the line the app does not build.
 [patch.crates-io]
-iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1" }
-clipboard_wayland = { git = "https://github.com/prj786/libewe", rev = "ddb04cb4fd30043422001a48ac46e2c2338c9cb1" }
+iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "57391a9def9c5e637041909d28e441482cb28dcd" }
+clipboard_wayland = { git = "https://github.com/prj786/libewe", rev = "57391a9def9c5e637041909d28e441482cb28dcd" }
 
 [profile.release]
 codegen-units = 1
