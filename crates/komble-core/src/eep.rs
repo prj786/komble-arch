@@ -761,7 +761,7 @@ fn installed_of(v: &Value) -> Vec<EepInstalled> {
 // ── every app in Applications ───────────────────────────────────────────────
 // `eep list --all`: eep's own apps and every app eep found on the computer
 // (`source = "system"`, id `sys-…`: pacman's, an AppImage, Steam, the
-// person's own launcher entries) — one card each, what ewe Files shows as
+// person's own launcher entries) — one card each, what Files shows as
 // the Applications folder. The Installed page is that folder as a grid.
 
 /// One card of `eep list --all`.
@@ -846,7 +846,7 @@ struct CardIcon {
     icon_data: Option<String>,
 }
 
-/// The icon a card embeds (`icon_type` + `icon_data`), the one ewe Files
+/// The icon a card embeds (`icon_type` + `icon_data`), the one Files
 /// shows, as a data: URL: a PNG or an SVG. A folder card (`<Name>.eep/`)
 /// keeps its card in `card.toml`. "" for a card without one, too big, or
 /// unreadable. Cached by path, size and mtime: the page reads every card
@@ -934,7 +934,7 @@ async fn with_origins(mut cards: Vec<EepCard>) -> Vec<EepCard> {
 /// app) and then drains the rest into /dev/null for as long as the app
 /// runs: the app never writes into a closed pipe once Komble stops reading
 /// or quits (SIGPIPE ignored in the drain only, not in the app). The same
-/// as ewe Files' `eep open`.
+/// as Files' `eep open`.
 const START_SH: &str = r#""$@" | { trap '' PIPE; IFS= read -r line; printf '%s\n' "$line"; exec >/dev/null; exec cat; }"#;
 
 /// Start an app and wait at most `wait` for eep's word. A line that is not

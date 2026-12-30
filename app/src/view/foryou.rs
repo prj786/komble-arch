@@ -196,13 +196,13 @@ fn hero<'a>(app: &'a Komble) -> Element<'a, Message> {
         );
     }
     let radius = t.shape.rounded + s.space_xs;
-    let sheep = faded_mark(3.0 * s.control_2xl, false, TextClass::OnAccent, 0.08);
+    let logo = faded_mark(3.0 * s.control_2xl, TextClass::OnAccent, 0.08);
     let body = container(line)
         .padding(Padding::from([s.space_md, s.space_lg]))
         .width(Length::Fill);
     container(anchored(
         body,
-        sheep,
+        logo,
         Corner::BottomRight,
         ewe::iced::Vector::new(s.space_md, s.space_lg),
     ))
@@ -314,7 +314,7 @@ fn manifest_groups<'a>(app: &'a Komble) -> Vec<Element<'a, Message>> {
     if f.skipped > 0 {
         badges = badges.push(ewe::widget::tooltip(
             badge(format!("+{} part of ewe", f.skipped)).tone(Tone::Accent),
-            "Komble, ewe Settings and ewe Sync come with the desktop",
+            "Komble, Settings and Sync come with the desktop",
         ));
     }
     let badges = container(badges.wrap().vertical_spacing(s.space_xs))
@@ -402,13 +402,13 @@ pub fn view<'a>(app: &'a Komble, _layout: &Layout) -> Element<'a, Message> {
         );
     } else if has_picks {
         blocks.push(note(
-            "Apps from your other ewe computers appear here too, once you use Bring everything back in ewe Sync.",
+            "Apps from your other ewe computers appear here too, once you use Bring everything back in Sync.",
         ));
     } else {
         blocks.push(
             empty_state("history", "Your ewe.conf has no app list yet")
                 .description(
-                    "Every app you install here is recorded from now on. To bring the apps from another ewe machine, use Bring everything back in ewe Sync. The list then appears here by itself.",
+                    "Every app you install here is recorded from now on. To bring the apps from another ewe machine, use Bring everything back in Sync. The list then appears here by itself.",
                 )
                 .action(discover(false))
                 .into(),

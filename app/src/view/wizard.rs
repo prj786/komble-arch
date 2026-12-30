@@ -255,7 +255,7 @@ fn view<'a>(w: &'a Wizard, layout: &Layout) -> Element<'a, Message> {
     });
     let top = container(
         row![
-            ewe::widget::shell::mark(s.icon_xl, true, TextClass::Primary),
+            ewe::widget::app_icon("komble").px(s.icon_xl),
             step_indicator(steps)
         ]
         .spacing(s.space_md)

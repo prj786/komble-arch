@@ -104,7 +104,7 @@ fn tiles_sort_as_a_person_reads_names_and_say_how_they_go() {
     let names: Vec<&str> = tiles.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names[0], "Bluetooth Manager");
     let pos = |n: &str| names.iter().position(|x| *x == n).unwrap();
-    assert!(pos("ewe Web") < pos("Firefox"), "case does not count");
+    assert!(pos("ripgrep") < pos("Steam"), "case does not count");
     let by = |n: &str| tiles.iter().find(|t| t.name == n).unwrap();
     assert!(by("Komble").take_away.is_none(), "it comes with ewe");
     assert_eq!(by("Claude").take_away.as_ref().unwrap().word(), "Hide");
@@ -350,7 +350,7 @@ fn without_eeps_cards_the_page_keeps_its_four_lists() {
         let mut ui = test::app(&a, &core);
         assert!(ui.has_text("Apps Komble manages on this machine"));
         assert!(ui.has_text("ewe apps · 4"));
-        assert!(ui.has_text("ewe Settings"));
+        assert!(ui.has_text("Settings"));
         assert!(ui.has_text("eep apps · 3"));
         assert!(ui.has_text("159.0.2 · 160.0.1 available"));
         assert!(ui.has_text("26.8.3.1 · Update available"));

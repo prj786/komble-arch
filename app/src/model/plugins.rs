@@ -1136,7 +1136,7 @@ pub fn shown(app: &mut Komble) -> Task<Message> {
     load(app)
 }
 
-/// The window came back: the list again (a terminal, a restore in ewe Sync),
+/// The window came back: the list again (a terminal, a restore in Sync),
 /// never while a command runs.
 pub fn focused(app: &mut Komble) -> Task<Message> {
     if app.page == Page::Plugins && app.plugins.busy.is_empty() {

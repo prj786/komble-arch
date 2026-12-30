@@ -904,7 +904,7 @@ impl App for Komble {
         ];
         if self.page == Page::ForYou && self.foryou.busy.is_empty() {
             // For you reads the file again once a minute while it is open
-            // (a restore in ewe Sync shows up by itself), and on focus
+            // (a restore in Sync shows up by itself), and on focus
             subs.push(
                 ewe::iced::time::every(Duration::from_secs(60))
                     .map(|_| Message::ForYou(ForYouMsg::ReadAgain)),

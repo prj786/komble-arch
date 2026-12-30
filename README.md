@@ -54,7 +54,7 @@ The ewe desktop's app store, served from the `[ewe]` pacman repository as
   and the update count is `eep updates --count`. Without eep none of it
   shows and nothing is spawned. Scenes: `--shot=discover-eep`,
   `discover-eepdown`, `discover-noeep`.
-- **Installed** — every app on the computer, the way ewe Files shows
+- **Installed** — every app on the computer, the way Files shows
   `/Applications`: a grid of icons with the name under each and one quiet
   line (Comes with ewe, eep, AppImage, Repository, AUR, Steam, Added by
   you…), sorted by name, with a search field. It is `eep list --all` — eep's
@@ -216,4 +216,4 @@ PKGBUILD              how this is actually installed
 
 ## Licence
 
-MIT.
+MIT. The app icon (`packaging/komble.svg`) is from Papirus (GPL-3.0).

@@ -9,7 +9,7 @@ use ewe::iced::widget::{
 use ewe::prelude::*;
 use ewe::theme::{Button as BtnClass, Text as TextClass};
 use ewe::typography::apply;
-use ewe::widget::shell::mark;
+use ewe::widget::app_icon;
 use ewe::widget::{badge, ellipsis, tooltip};
 
 use super::Layout;
@@ -146,16 +146,16 @@ pub fn view<'a>(app: &'a Komble, layout: &Layout) -> Element<'a, Message> {
     let compact = layout.compact;
     let mut col = Column::new().spacing(s.space_md).height(Length::Fill);
 
-    // the brand: the bold sheep (strokes hold at 24px) and the name
+    // the app's icon and its name
     let brand: Element<'a, Message> = if compact {
-        container(mark(s.icon_xl, true, TextClass::Primary))
+        container(app_icon("komble").px(s.icon_xl))
             .center_x(Length::Fill)
             .center_y(s.control_lg)
             .into()
     } else {
         container(
             row![
-                mark(s.icon_xl, true, TextClass::Primary),
+                app_icon("komble").px(s.icon_xl),
                 apply(text("Komble"), Type::H4).wrapping(text::Wrapping::None)
             ]
             .spacing(s.space_s)

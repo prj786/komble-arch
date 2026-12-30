@@ -26,7 +26,7 @@ use tokio::process::Command;
 use crate::util::{estr, which};
 
 /// name, github repo, one-line summary (shown as the search-result card).
-/// The card's title is the display name the UI gives the package (ewe
+/// The card's title is the display name the UI gives the package (
 /// Settings, Komble — src/lib/names.js), so a summary never repeats it; a
 /// search still finds the package by either name (`discover_matches`).
 pub const DISCOVER: &[(&str, &str, &str)] = &[
@@ -576,7 +576,7 @@ mod tests {
     #[test]
     fn the_retired_electron_browser_is_never_offered() {
         // ewe 0.57.1 replaces ewe-browser and [ewe] no longer carries it:
-        // ewe Web (ewe-web, a dependency of ewe) is the browser
+        // Web (ewe-web, a dependency of ewe) is the browser
         assert!(!DISCOVER.iter().any(|(p, _, _)| *p == "ewe-browser"));
     }
 }

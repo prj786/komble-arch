@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn ewe_packages_read_by_the_name_a_person_knows() {
         let i = Item::from_package("ewe-settings", "Settings", "ewe", "0.20.0-beta", true);
-        assert_eq!(i.name, "ewe Settings");
+        assert_eq!(i.name, "Settings");
         assert_eq!(i.pkg, "ewe-settings");
         assert!(i.is_ewe());
         let i = Item::from_package(
