@@ -9,14 +9,14 @@ members = ["crates/komble-core", "app"]
 # clip, a shadow clipped to the damage, damage regions merged): libewe carries
 # the patched crate in third_party/iced_tiny_skia, and every app on libewe
 # patches it the same way until iced ships the fixes. The rev is the one
-# app/Cargo.toml pins for libewe (ewe Files does the same). clipboard_wayland
+# app/Cargo.toml pins for libewe (Files does the same). clipboard_wayland
 # (same rev): iced's text clipboard served by libewe's transfer worker, so the
 # app has ONE wl_data_device — Hyprland gives drags and the selection to a
 # client's first one only (libewe third_party/clipboard_wayland/README.ewe.md).
 # Required: libewe calls its set_backend, so without the line the app does not build.
 [patch.crates-io]
-iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "57391a9def9c5e637041909d28e441482cb28dcd" }
-clipboard_wayland = { git = "https://github.com/prj786/libewe", rev = "57391a9def9c5e637041909d28e441482cb28dcd" }
+iced_tiny_skia = { git = "https://github.com/prj786/libewe", rev = "1f6810595bdb61ada2ccb664eb1fdfd7395b5cf3" }
+clipboard_wayland = { git = "https://github.com/prj786/libewe", rev = "1f6810595bdb61ada2ccb664eb1fdfd7395b5cf3" }
 
 [profile.release]
 codegen-units = 1
@@ -25,7 +25,7 @@ opt-level = "s"
 strip = true
 panic = "abort"
 
-# The software renderer's pixel pipelines are the one hot loop (ewe Files
+# The software renderer's pixel pipelines are the one hot loop (Files
 # measured a scrolling list at 21 ms a frame at opt-level "s" and 9 ms at 3).
 [profile.release.package.tiny-skia]
 opt-level = 3

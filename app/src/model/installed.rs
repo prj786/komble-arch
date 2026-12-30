@@ -1,6 +1,6 @@
 //! Installed (Installed.svelte, InstalledLists.svelte, AppTile.svelte): every
 //! app on this computer as a card in Applications (`eep list --all`, eep.rs
-//! `eep_apps`), shown the way ewe Files shows that folder; what Komble
+//! `eep_apps`), shown the way Files shows that folder; what Komble
 //! installed with no card (libraries, command-line tools) as a compact list
 //! under the grid; and, without eep's answer, the four lists Komble kept
 //! before every app became a card.
@@ -1229,28 +1229,23 @@ fn demo_cards(d: &Demo, eep_av: &Value, appimages: &[AppImage]) -> Vec<Card> {
     }));
     out.push(with_ewe(pac(
         "ewe-settings",
-        "ewe Settings",
+        "Settings",
         "ewe-settings",
         "ewe-settings.png",
     )));
     out.push(with_ewe(pac(
         "io-github-prj786-ewe-sync",
-        "ewe Sync",
+        "Sync",
         "ewe-sync",
         "ewe-sync.png",
     )));
     out.push(with_ewe(pac(
         "ewe-files-app",
-        "ewe Files",
+        "Files",
         "ewe-apps",
         "ewe-files.png",
     )));
-    out.push(with_ewe(pac(
-        "ewe-web",
-        "ewe Web",
-        "ewe-web",
-        "ewe-web.png",
-    )));
+    out.push(with_ewe(pac("ewe-web", "Web", "ewe-web", "ewe-web.png")));
     out.push(with_ewe(pac("kitty", "kitty", "kitty", "kitty.svg")));
     out.push(with_ewe(pac(
         "blueman-manager",
@@ -1325,7 +1320,7 @@ mod tests {
     #[test]
     fn names_sort_as_a_person_reads_them() {
         let mut v = vec![
-            "ewe Sync",
+            "Sync",
             "Zen Browser",
             "Dota 2",
             "Dota 10",
@@ -1340,7 +1335,7 @@ mod tests {
                 "Claude",
                 "Dota 2",
                 "Dota 10",
-                "ewe Sync",
+                "Sync",
                 "Zen Browser"
             ]
         );

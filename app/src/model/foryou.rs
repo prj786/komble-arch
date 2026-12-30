@@ -1,7 +1,7 @@
 //! For you (ForYou.svelte): the apps picked while installing ewe, then the
 //! one file's app list read back through `ewe-conf` — what is missing here and
 //! what is already installed. Komble never syncs, fetches or restores the file
-//! (RFC-005); a restore done in ewe Sync shows up on the next read.
+//! (RFC-005); a restore done in Sync shows up on the next read.
 
 use super::curated::{self, CuratedApp};
 use super::item::Item;

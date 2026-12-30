@@ -1,5 +1,5 @@
 //! What a launch asks for: `komble <file>` (an .AppImage or a built pacman
-//! package — the desktop entry's `%F`, ewe Files' "Install with Komble") and
+//! package — the desktop entry's `%F`, Files' "Install with Komble") and
 //! the pages other programs open Komble on. Every flag here is public API:
 //! installed callers use them (house rule 4).
 //!
@@ -7,9 +7,9 @@
 //! |---|---|---|
 //! | `--updates` | `updates` | the bar's updates indicator, Shaun |
 //! | `--settings` | `settings` | Shaun |
-//! | `--addons`, `--plugins` | `plugins` | the shell's `openStore("addons")`, ewe Settings, Shaun |
-//! | `--options=<id>`, `--options <id>` | `options:<id>` | ewe Settings' "Dock options", Shaun |
-//! | `--search=<words>`, `--search <words>` | `search:<words>` | the shell's app chooser, the gnome-software stand-in, ewe Settings, ewe Mobile |
+//! | `--addons`, `--plugins` | `plugins` | the shell's `openStore("addons")`, Settings, Shaun |
+//! | `--options=<id>`, `--options <id>` | `options:<id>` | Settings' "Dock options", Shaun |
+//! | `--search=<words>`, `--search <words>` | `search:<words>` | the shell's app chooser, the gnome-software stand-in, Settings, Mobile |
 //!
 //! Any other `--<word>` is ignored (the shell forwards `--<page>` blindly).
 

@@ -13,7 +13,7 @@
 //!
 //! **In memory.** Decoded pixels, bounded by [`BUDGET`] bytes. Every
 //! [`Icons::show`] stamps the entry it draws with a tick; over the bound the
-//! entries drawn longest ago go, never one the latest pass drew (ewe Files'
+//! entries drawn longest ago go, never one the latest pass drew (Files'
 //! lesson: a cache that evicts by load time thrashes when the screen holds
 //! more than it does).
 

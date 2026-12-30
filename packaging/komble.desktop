@@ -7,7 +7,7 @@ Exec=komble %F
 Icon=komble
 Terminal=false
 Categories=System;PackageManager;Utility;
-Keywords=package;install;software;store;pacman;aur;appimage;
+Keywords=package;install;software;store;pacman;aur;appimage;ewe;
 # Double-clicking an .AppImage (or a built pacman package) opens the install
 # flow — the argv is read in app/src/services/launch.rs, the file checked in
 # app/src/services/drop.rs.

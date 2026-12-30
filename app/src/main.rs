@@ -17,7 +17,7 @@ fn main() -> ewe::iced::Result {
         komble::ops::after_relaunch(<komble::Komble as ewe::app::App>::ID);
     }
     komble::services::trace::mark("main");
-    // The software renderer unless the environment chose one: ewe Files
+    // The software renderer unless the environment chose one: Files
     // measured wgpu at ~250 ms of start-up and ~150 MB of PSS for a window of
     // text and small pictures that tiny-skia draws the same
     // (ewe-apps docs/FILES-LIBEWE.md, "Renderer"). ICED_BACKEND=wgpu turns it on.

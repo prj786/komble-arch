@@ -5,13 +5,13 @@
 const FIRST_PARTY: &[(&str, &str)] = &[
     ("ewe", "ewe"),
     ("komble-arch", "Komble"),
-    ("ewe-settings", "ewe Settings"),
-    ("ewe-sync", "ewe Sync"),
-    ("ewe-safe", "ewe Safe"),
-    ("ewe-mobile", "ewe Mobile"),
-    ("ewe-mail", "ewe Mail"),
-    ("ewe-web", "ewe Web"),
-    ("ewe-cast", "ewe Cast"),
+    ("ewe-settings", "Settings"),
+    ("ewe-sync", "Sync"),
+    ("ewe-safe", "Safe"),
+    ("ewe-mobile", "Mobile"),
+    ("ewe-mail", "Mail"),
+    ("ewe-web", "Web"),
+    ("ewe-cast", "Cast"),
     ("ewe-companion", "Shaun"),
 ];
 
@@ -29,7 +29,7 @@ mod tests {
     #[test]
     fn first_party_names() {
         assert_eq!(super::display_name("ewe-companion"), "Shaun");
-        assert_eq!(super::display_name("ewe-web"), "ewe Web");
+        assert_eq!(super::display_name("ewe-web"), "Web");
         // retired in ewe 0.57.1 (ewe replaces it): no name of its own
         assert_eq!(super::display_name("ewe-browser"), "ewe-browser");
         assert_eq!(super::display_name("gimp"), "gimp");
