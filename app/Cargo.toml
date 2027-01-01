@@ -1,6 +1,6 @@
 [package]
 name = "komble"
-version = "0.30.0-beta"
+version = "0.31.0-beta"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/prj786/komble-arch"

@@ -58,6 +58,11 @@ pub const DISCOVER: &[(&str, &str, &str)] = &[
         "prj786/ewe-mail",
         "Your mail — Gmail and any other account, in one inbox",
     ),
+    (
+        "ewe-calendar",
+        "prj786/ewe-calendar",
+        "Your days — Nextcloud, Google and calendars on this computer",
+    ),
 ];
 
 const EWE_REPO: &str = "prj786/ewe";
@@ -568,6 +573,8 @@ mod tests {
         assert!(m("ewe-sync", "account"));
         assert!(m("ewe-mail", "ewe mail"));
         assert!(m("ewe-mail", "gmail"));
+        assert!(m("ewe-calendar", "ewe calendar"));
+        assert!(m("ewe-calendar", "google"));
         assert!(m("komble-arch", "software"));
         assert!(!m("ewe-cast", "passwords"));
         assert!(!m("ewe-cast", ""));
